@@ -1,0 +1,406 @@
+"use server";
+
+import { randomBytes } from "node:crypto";
+import { Prisma } from "@/generated/prisma/client";
+import { revalidatePath } from "next/cache";
+import { redirect } from "next/navigation";
+import { z } from "zod";
+import { auth } from "@/auth";
+import { calculateEarningsCents, centsToDecimal, decimalToCents } from "@/lib/domain/cpm";
+import { InvalidSubmissionUrlError, normalizeSubmissionUrl } from "@/lib/domain/submission-url";
+import { prisma } from "@/lib/prisma";
+
+type DashboardRole = "CREATOR" | "CLIPPER";
+
+const campaignInput = z.object({
+  title: z.string().trim().min(3).max(120),
+  podcastName: z.string().trim().min(1).max(120),
+  episodeOrDriveUrl: z
+    .string()
+    .trim()
+    .url()
+    .max(2048)
+    .refine((value) => value.startsWith("http://") || value.startsWith("https://")),
+  cpmRate: z.string().regex(/^\d{1,6}(?:\.\d{1,4})?$/),
+  totalBudget: z
+    .string()
+    .regex(/^\d{1,10}(?:\.\d{1,2})?$/)
+    .refine((value) => {
+      try {
+        return decimalToCents(value) > 0;
+      } catch {
+        return false;
+      }
+    }),
+  guidelines: z.string().trim().max(5000),
+});
+
+function fail(path: string, message: string): never {
+  redirect(`${path}?error=${encodeURIComponent(message)}`);
+}
+
+async function requireRole(role: DashboardRole): Promise<string> {
+  const session = await auth();
+  if (!session?.user?.id) {
+    redirect("/sign-in");
+  }
+  if (!session.user.onboardingComplete) {
+    redirect("/onboarding");
+  }
+  if (session.user.role !== role) {
+    redirect("/");
+  }
+  return session.user.id;
+}
+
+function isUniqueConstraintError(error: unknown): boolean {
+  return (
+    error instanceof Prisma.PrismaClientKnownRequestError &&
+    error.code === "P2002"
+  );
+}
+
+export async function createCampaign(formData: FormData): Promise<void> {
+  const creatorId = await requireRole("CREATOR");
+  const parsed = campaignInput.safeParse({
+    title: formData.get("title"),
+    podcastName: formData.get("podcastName"),
+    episodeOrDriveUrl: formData.get("episodeOrDriveUrl"),
+    cpmRate: formData.get("cpmRate"),
+    totalBudget: formData.get("totalBudget"),
+    guidelines: formData.get("guidelines") ?? "",
+  });
+  if (!parsed.success) {
+    fail("/creator", "Check the campaign details and try again.");
+  }
+  if (Number(parsed.data.cpmRate) <= 0) {
+    fail("/creator", "CPM rate must be greater than zero.");
+  }
+
+  const budget = new Prisma.Decimal(parsed.data.totalBudget);
+  await prisma.campaign.create({
+    data: {
+      creatorId,
+      inviteCode: randomBytes(18).toString("base64url"),
+      title: parsed.data.title,
+      podcastName: parsed.data.podcastName,
+      episodeOrDriveUrl: parsed.data.episodeOrDriveUrl,
+      cpmRate: new Prisma.Decimal(parsed.data.cpmRate),
+      totalBudget: budget,
+      remainingBudget: budget,
+      guidelines: parsed.data.guidelines || null,
+    },
+  });
+  revalidatePath("/creator");
+}
+
+export async function updateCampaign(formData: FormData): Promise<void> {
+  const creatorId = await requireRole("CREATOR");
+  const campaignId = z.string().uuid().safeParse(formData.get("campaignId"));
+  const parsed = campaignInput.safeParse({
+    title: formData.get("title"),
+    podcastName: formData.get("podcastName"),
+    episodeOrDriveUrl: formData.get("episodeOrDriveUrl"),
+    cpmRate: formData.get("cpmRate"),
+    totalBudget: formData.get("totalBudget"),
+    guidelines: formData.get("guidelines") ?? "",
+  });
+  if (!campaignId.success || !parsed.success) {
+    fail("/creator", "Check the campaign details and try again.");
+  }
+  if (Number(parsed.data.cpmRate) <= 0) {
+    fail("/creator", "CPM rate must be greater than zero.");
+  }
+
+  await prisma.$transaction(async (tx) => {
+    const campaign = await tx.campaign.findFirst({
+      where: { id: campaignId.data, creatorId, status: "DRAFT" },
+      include: { _count: { select: { submissions: true } } },
+    });
+    if (!campaign || campaign._count.submissions > 0) {
+      fail("/creator", "Only draft campaigns without submissions can be edited.");
+    }
+
+    const budget = new Prisma.Decimal(parsed.data.totalBudget);
+    await tx.campaign.update({
+      where: { id: campaign.id },
+      data: {
+        title: parsed.data.title,
+        podcastName: parsed.data.podcastName,
+        episodeOrDriveUrl: parsed.data.episodeOrDriveUrl,
+        cpmRate: new Prisma.Decimal(parsed.data.cpmRate),
+        totalBudget: budget,
+        remainingBudget: budget,
+        guidelines: parsed.data.guidelines || null,
+      },
+    });
+  });
+  revalidatePath("/creator");
+}
+
+export async function deleteCampaign(formData: FormData): Promise<void> {
+  const creatorId = await requireRole("CREATOR");
+  const campaignId = z.string().uuid().safeParse(formData.get("campaignId"));
+  if (!campaignId.success) {
+    fail("/creator", "Invalid campaign.");
+  }
+
+  const campaign = await prisma.campaign.findFirst({
+    where: { id: campaignId.data, creatorId, status: "DRAFT" },
+    include: { _count: { select: { submissions: true } } },
+  });
+  if (!campaign || campaign._count.submissions > 0) {
+    fail("/creator", "Only draft campaigns without submissions can be deleted.");
+  }
+  await prisma.campaign.delete({ where: { id: campaign.id } });
+  revalidatePath("/creator");
+}
+
+export async function changeCampaignStatus(formData: FormData): Promise<void> {
+  const creatorId = await requireRole("CREATOR");
+  const campaignId = z.string().uuid().safeParse(formData.get("campaignId"));
+  const nextStatus = z
+    .enum(["ACTIVE", "PAUSED", "COMPLETED"])
+    .safeParse(formData.get("status"));
+  if (!campaignId.success || !nextStatus.success) {
+    fail("/creator", "Invalid campaign status.");
+  }
+
+  const campaign = await prisma.campaign.findFirst({
+    where: { id: campaignId.data, creatorId },
+    select: { id: true, status: true },
+  });
+  if (!campaign) {
+    fail("/creator", "Campaign not found.");
+  }
+
+  const allowed: Record<string, string[]> = {
+    DRAFT: ["ACTIVE"],
+    ACTIVE: ["PAUSED", "COMPLETED"],
+    PAUSED: ["ACTIVE", "COMPLETED"],
+    COMPLETED: [],
+  };
+  if (!allowed[campaign.status]?.includes(nextStatus.data)) {
+    fail("/creator", "That campaign status change is not allowed.");
+  }
+
+  await prisma.campaign.update({
+    where: { id: campaign.id },
+    data: { status: nextStatus.data },
+  });
+  revalidatePath("/creator");
+  revalidatePath("/clipper");
+}
+
+export async function submitClip(formData: FormData): Promise<void> {
+  const clipperId = await requireRole("CLIPPER");
+  const campaignId = z.string().uuid().safeParse(formData.get("campaignId"));
+  const rawUrl = z.string().trim().min(1).max(2048).safeParse(formData.get("rawUrl"));
+  if (!campaignId.success || !rawUrl.success) {
+    fail("/clipper", "Choose a campaign and enter a valid link.");
+  }
+
+  let normalized;
+  try {
+    normalized = normalizeSubmissionUrl(rawUrl.data);
+  } catch (error) {
+    if (error instanceof InvalidSubmissionUrlError) {
+      fail("/clipper", error.message);
+    }
+    throw error;
+  }
+
+  const campaign = await prisma.campaign.findFirst({
+    where: {
+      id: campaignId.data,
+      status: "ACTIVE",
+      remainingBudget: { gt: 0 },
+      members: { some: { clipperId } },
+    },
+    select: { id: true },
+  });
+  if (!campaign) {
+    fail("/clipper", "This campaign is not accepting submissions.");
+  }
+
+  try {
+    await prisma.submission.create({
+      data: {
+        campaignId: campaign.id,
+        clipperId,
+        platform: normalized.platform,
+        rawUrl: rawUrl.data,
+        normalizedUrl: normalized.normalizedUrl,
+        platformVideoId: normalized.platformVideoId,
+      },
+    });
+  } catch (error) {
+    if (isUniqueConstraintError(error)) {
+      fail("/clipper", "This link has already been submitted.");
+    }
+    throw error;
+  }
+  revalidatePath("/clipper");
+  revalidatePath("/creator");
+}
+
+export async function joinCampaign(formData: FormData): Promise<void> {
+  const clipperId = await requireRole("CLIPPER");
+  const inviteCode = z.string().trim().min(20).max(64).safeParse(formData.get("inviteCode"));
+  if (!inviteCode.success) {
+    fail("/clipper", "Enter a valid campaign invite code.");
+  }
+
+  const campaign = await prisma.campaign.findFirst({
+    where: {
+      inviteCode: inviteCode.data,
+      status: "ACTIVE",
+      remainingBudget: { gt: 0 },
+    },
+    select: { id: true },
+  });
+  if (!campaign) {
+    fail("/clipper", "This invite is invalid or the campaign is no longer accepting clippers.");
+  }
+
+  try {
+    await prisma.campaignMember.create({
+      data: { campaignId: campaign.id, clipperId },
+    });
+  } catch (error) {
+    if (isUniqueConstraintError(error)) {
+      fail("/clipper", "You already joined this campaign.");
+    }
+    throw error;
+  }
+  revalidatePath("/clipper");
+  revalidatePath("/creator");
+}
+
+export async function deleteSubmission(formData: FormData): Promise<void> {
+  const clipperId = await requireRole("CLIPPER");
+  const submissionId = z.string().uuid().safeParse(formData.get("submissionId"));
+  if (!submissionId.success) {
+    fail("/clipper", "Invalid submission.");
+  }
+
+  const result = await prisma.submission.deleteMany({
+    where: { id: submissionId.data, clipperId, status: "PENDING" },
+  });
+  if (result.count === 0) {
+    fail("/clipper", "Only your pending submissions can be removed.");
+  }
+  revalidatePath("/clipper");
+  revalidatePath("/creator");
+}
+
+export async function recordVerifiedViews(formData: FormData): Promise<void> {
+  const creatorId = await requireRole("CREATOR");
+  const submissionId = z.string().uuid().safeParse(formData.get("submissionId"));
+  const views = z.coerce.number().int().min(0).max(2_147_483_647).safeParse(formData.get("verifiedViews"));
+  if (!submissionId.success || !views.success) {
+    fail("/creator", "Enter a valid non-negative view count.");
+  }
+
+  await prisma.$transaction(
+    async (tx) => {
+      const submission = await tx.submission.findFirst({
+        where: {
+          id: submissionId.data,
+          campaign: { creatorId },
+          status: { in: ["PENDING", "APPROVED"] },
+        },
+        include: { campaign: true },
+      });
+      if (!submission) {
+        fail("/creator", "This submission is no longer available for review.");
+      }
+      if (views.data < submission.verifiedViews) {
+        fail("/creator", "Verified views cannot be reduced.");
+      }
+
+      const earnedCents = calculateEarningsCents(
+        views.data,
+        submission.campaign.cpmRate.toString(),
+      );
+      const previousEarnedCents = decimalToCents(submission.earnedAmount.toString());
+      const additionalEarnings = earnedCents - previousEarnedCents;
+      const remainingCents = decimalToCents(submission.campaign.remainingBudget.toString());
+      if (additionalEarnings < 0) {
+        fail("/creator", "Calculated earnings cannot be lower than the amount already allocated.");
+      }
+      if (additionalEarnings > remainingCents) {
+        fail("/creator", "This view count would exceed the campaign's remaining budget.");
+      }
+
+      await tx.campaign.update({
+        where: { id: submission.campaignId },
+        data: {
+          remainingBudget: new Prisma.Decimal(
+            centsToDecimal(remainingCents - additionalEarnings),
+          ),
+        },
+      });
+      await tx.submission.update({
+        where: { id: submission.id },
+        data: {
+          currentViews: views.data,
+          verifiedViews: views.data,
+          earnedAmount: new Prisma.Decimal(centsToDecimal(earnedCents)),
+          status: "APPROVED",
+          lastCheckedAt: new Date(),
+          snapshots: {
+            create: { viewCount: views.data },
+          },
+        },
+      });
+    },
+    { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
+  );
+  revalidatePath("/creator");
+  revalidatePath("/clipper");
+}
+
+export async function rejectSubmission(formData: FormData): Promise<void> {
+  const creatorId = await requireRole("CREATOR");
+  const submissionId = z.string().uuid().safeParse(formData.get("submissionId"));
+  if (!submissionId.success) {
+    fail("/creator", "Invalid submission.");
+  }
+
+  const result = await prisma.submission.updateMany({
+    where: {
+      id: submissionId.data,
+      campaign: { creatorId },
+      status: "PENDING",
+    },
+    data: { status: "REJECTED" },
+  });
+  if (result.count === 0) {
+    fail("/creator", "Only pending submissions can be rejected.");
+  }
+  revalidatePath("/creator");
+  revalidatePath("/clipper");
+}
+
+export async function markSubmissionPaid(formData: FormData): Promise<void> {
+  const creatorId = await requireRole("CREATOR");
+  const submissionId = z.string().uuid().safeParse(formData.get("submissionId"));
+  if (!submissionId.success) {
+    fail("/creator", "Invalid submission.");
+  }
+
+  const result = await prisma.submission.updateMany({
+    where: {
+      id: submissionId.data,
+      campaign: { creatorId },
+      status: "APPROVED",
+    },
+    data: { status: "PAID" },
+  });
+  if (result.count === 0) {
+    fail("/creator", "Only approved submissions can be marked as paid.");
+  }
+  revalidatePath("/creator");
+  revalidatePath("/clipper");
+}
