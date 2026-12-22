@@ -19,8 +19,8 @@ export async function completeOnboarding(formData: FormData): Promise<void> {
     redirect("/onboarding?error=Choose%20a%20role%20to%20continue.");
   }
 
-  await prisma.user.update({
-    where: { id: session.user.id },
+  await prisma.user.updateMany({
+    where: { id: session.user.id, onboardingComplete: false },
     data: { role: role.data, onboardingComplete: true },
   });
   redirect("/");

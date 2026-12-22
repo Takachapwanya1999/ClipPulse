@@ -82,33 +82,42 @@ export default async function ClipperDashboard({
         {campaigns.length === 0 ? (
           <div className="empty-state">There are no active campaigns with budget available.</div>
         ) : (
-          <form action={submitClip} className="form-grid">
-            <div className="field field-full">
-              <label htmlFor="campaignId">Campaign</label>
-              <select id="campaignId" name="campaignId" required defaultValue="">
-                <option value="" disabled>Select a campaign</option>
-                {campaigns.map((campaign) => (
-                  <option key={campaign.id} value={campaign.id}>
-                    {campaign.title} · {campaign.podcastName} · CPM {money(campaign.cpmRate)}
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div className="field field-full">
-              <label htmlFor="rawUrl">Published clip URL</label>
-              <input
-                id="rawUrl"
-                name="rawUrl"
-                type="url"
-                placeholder="https://www.youtube.com/shorts/..."
-                maxLength={2048}
-                required
-              />
-            </div>
-            <div className="field-full">
-              <button className="button button-primary" type="submit">Submit clip</button>
-            </div>
-          </form>
+          <>
+            {campaigns.map((campaign) => (
+              <details key={campaign.id} className="section">
+                <summary>{campaign.title} · Campaign brief</summary>
+                <a href={campaign.episodeOrDriveUrl} target="_blank" rel="noreferrer">Open source material</a>
+                {campaign.guidelines && <p style={{ whiteSpace: "pre-wrap" }}>{campaign.guidelines}</p>}
+              </details>
+            ))}
+            <form action={submitClip} className="form-grid">
+              <div className="field field-full">
+                <label htmlFor="campaignId">Campaign</label>
+                <select id="campaignId" name="campaignId" required defaultValue="">
+                  <option value="" disabled>Select a campaign</option>
+                  {campaigns.map((campaign) => (
+                    <option key={campaign.id} value={campaign.id}>
+                      {campaign.title} · {campaign.podcastName} · CPM ${campaign.cpmRate.toFixed(4)}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="field field-full">
+                <label htmlFor="rawUrl">Published clip URL</label>
+                <input
+                  id="rawUrl"
+                  name="rawUrl"
+                  type="url"
+                  placeholder="https://www.youtube.com/shorts/..."
+                  maxLength={2048}
+                  required
+                />
+              </div>
+              <div className="field-full">
+                <button className="button button-primary" type="submit">Submit clip</button>
+              </div>
+            </form>
+          </>
         )}
       </section>
 

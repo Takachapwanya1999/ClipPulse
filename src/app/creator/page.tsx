@@ -116,7 +116,7 @@ export default async function CreatorDashboard({
                   </div>
                   <p className="muted">{campaign.podcastName}</p>
                   <div className="campaign-meta">
-                    <span>CPM {money(campaign.cpmRate)} / 1k</span>
+                    <span>CPM ${campaign.cpmRate.toFixed(4)} / 1k</span>
                     <span>Remaining {money(campaign.remainingBudget)}</span>
                     <span>Budget {money(campaign.totalBudget)}</span>
                   </div>

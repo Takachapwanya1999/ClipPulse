@@ -112,29 +112,22 @@ export async function updateCampaign(formData: FormData): Promise<void> {
     fail("/creator", "CPM rate must be greater than zero.");
   }
 
-  await prisma.$transaction(async (tx) => {
-    const campaign = await tx.campaign.findFirst({
-      where: { id: campaignId.data, creatorId, status: "DRAFT" },
-      include: { _count: { select: { submissions: true } } },
-    });
-    if (!campaign || campaign._count.submissions > 0) {
-      fail("/creator", "Only draft campaigns without submissions can be edited.");
-    }
-
-    const budget = new Prisma.Decimal(parsed.data.totalBudget);
-    await tx.campaign.update({
-      where: { id: campaign.id },
-      data: {
-        title: parsed.data.title,
-        podcastName: parsed.data.podcastName,
-        episodeOrDriveUrl: parsed.data.episodeOrDriveUrl,
-        cpmRate: new Prisma.Decimal(parsed.data.cpmRate),
-        totalBudget: budget,
-        remainingBudget: budget,
-        guidelines: parsed.data.guidelines || null,
-      },
-    });
+  const budget = new Prisma.Decimal(parsed.data.totalBudget);
+  const result = await prisma.campaign.updateMany({
+    where: { id: campaignId.data, creatorId, status: "DRAFT", submissions: { none: {} } },
+    data: {
+      title: parsed.data.title,
+      podcastName: parsed.data.podcastName,
+      episodeOrDriveUrl: parsed.data.episodeOrDriveUrl,
+      cpmRate: new Prisma.Decimal(parsed.data.cpmRate),
+      totalBudget: budget,
+      remainingBudget: budget,
+      guidelines: parsed.data.guidelines || null,
+    },
   });
+  if (!result.count) {
+    fail("/creator", "Only draft campaigns without submissions can be edited.");
+  }
   revalidatePath("/creator");
 }
 
@@ -145,14 +138,12 @@ export async function deleteCampaign(formData: FormData): Promise<void> {
     fail("/creator", "Invalid campaign.");
   }
 
-  const campaign = await prisma.campaign.findFirst({
-    where: { id: campaignId.data, creatorId, status: "DRAFT" },
-    include: { _count: { select: { submissions: true } } },
+  const result = await prisma.campaign.deleteMany({
+    where: { id: campaignId.data, creatorId, status: "DRAFT", submissions: { none: {} } },
   });
-  if (!campaign || campaign._count.submissions > 0) {
+  if (!result.count) {
     fail("/creator", "Only draft campaigns without submissions can be deleted.");
   }
-  await prisma.campaign.delete({ where: { id: campaign.id } });
   revalidatePath("/creator");
 }
 
@@ -184,10 +175,11 @@ export async function changeCampaignStatus(formData: FormData): Promise<void> {
     fail("/creator", "That campaign status change is not allowed.");
   }
 
-  await prisma.campaign.update({
-    where: { id: campaign.id },
+  const result = await prisma.campaign.updateMany({
+    where: { id: campaign.id, creatorId, status: campaign.status },
     data: { status: nextStatus.data },
   });
+  if (!result.count) fail("/creator", "Campaign status changed. Refresh and try again.");
   revalidatePath("/creator");
   revalidatePath("/clipper");
 }
@@ -297,7 +289,10 @@ export async function deleteSubmission(formData: FormData): Promise<void> {
 export async function recordVerifiedViews(formData: FormData): Promise<void> {
   const creatorId = await requireRole("CREATOR");
   const submissionId = z.string().uuid().safeParse(formData.get("submissionId"));
-  const views = z.coerce.number().int().min(0).max(2_147_483_647).safeParse(formData.get("verifiedViews"));
+  const views = z.string().regex(/^\d+$/)
+    .transform(Number)
+    .pipe(z.number().int().min(0).max(2_147_483_647))
+    .safeParse(formData.get("verifiedViews"));
   if (!submissionId.success || !views.success) {
     fail("/creator", "Enter a valid non-negative view count.");
   }
@@ -356,7 +351,12 @@ export async function recordVerifiedViews(formData: FormData): Promise<void> {
       });
     },
     { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
-  );
+  ).catch((error: unknown) => {
+    if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2034") {
+      fail("/creator", "Another review changed the budget. Check the latest balance and try again.");
+    }
+    throw error;
+  });
   revalidatePath("/creator");
   revalidatePath("/clipper");
 }

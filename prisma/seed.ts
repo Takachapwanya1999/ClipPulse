@@ -1,3 +1,4 @@
+import "dotenv/config";
 import { Prisma } from "../src/generated/prisma/client";
 import { randomBytes } from "node:crypto";
 import { prisma } from "../src/lib/prisma";

@@ -10,7 +10,7 @@ declare global {
   var prisma: PrismaClient | undefined;
 }
 
-const adapter = new PrismaPg({ connectionString: databaseUrl });
+const adapter = new PrismaPg({ connectionString: databaseUrl, connectionTimeoutMillis: 10000 });
 
 export const prisma =
   globalThis.prisma ??

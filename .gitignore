@@ -7,3 +7,5 @@ src/generated/prisma/
 .env.*
 !.env.example
 *.tsbuildinfo
+test-results/
+.vercel

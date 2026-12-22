@@ -24,15 +24,15 @@ src/
 
 ## Local setup
 
-1. Install Node.js 20.19 or later and PostgreSQL.
-2. Copy `.env.example` to `.env` and set `DATABASE_URL`, `AUTH_SECRET`, `AUTH_GOOGLE_ID`, and `AUTH_GOOGLE_SECRET`.
+1. Install Node.js 22.17 or later in the 22.x series and PostgreSQL.
+2. Copy `.env.example` to `.env` and set `AUTH_URL`, `DATABASE_URL`, `AUTH_SECRET`, `AUTH_GOOGLE_ID`, and `AUTH_GOOGLE_SECRET`.
 3. Configure the Google OAuth consent screen and add `http://localhost:3000/api/auth/callback/google` as an authorized redirect URI.
-4. Run `npm install`.
+4. Run `npm ci`.
 5. Run `npm run db:migrate` to apply the checked-in initial migration.
 6. Optionally set distinct `SEED_CREATOR_EMAIL` and `SEED_CLIPPER_EMAIL`, then run `npm run db:seed` for local test accounts/campaign data. The seed command refuses to run with `NODE_ENV=production`.
 7. Run `npm run dev`.
 
-The seeded users sign in through Google using the matching email addresses. No passwords or provider credentials are stored by the seed.
+For interactive demo accounts, sign in with each Google account before seeding. Auth.js blocks automatic linking to a pre-existing email. The local seed updates the roles of matching accounts.
 
 ## Product behavior in this phase
 
@@ -45,4 +45,22 @@ The seeded users sign in through Google using the matching email addresses. No p
 - “Mark as paid” records an external payment as completed; it does not initiate a transfer.
 - TikTok short links are kept distinct from their expanded video URLs until a platform resolver is configured.
 
-Before deploying, create a production migration, provision OAuth credentials and a managed PostgreSQL database, set a strong `AUTH_SECRET`, and add operational alerting and backups.
+## Release checks
+
+Run `npm ci`, `npm run lint`, `npm test`, `npm run build`, `npm run typecheck` and `npm run test:e2e` with Node 22. The build requires a DATABASE_URL value and can use `postgresql://localhost:5432/build_only` without connecting. Supply the real connection string at runtime.
+
+The browser suite needs Chrome and the PostgreSQL server tools on PATH or in PG_BIN. On Windows set `$env:PG_BIN = 'C:\Program Files\PostgreSQL\17\bin'` in PowerShell. Run as an unprivileged user with ports 3219 and 55437 free. The suite uses the last production build, initializes a disposable PostgreSQL cluster, applies the migrations and checks the database. It replaces Google discovery, consent and token exchange only inside the test processes. Real Google credentials are unnecessary for CI.
+
+## Vercel production
+
+The production origin is https://clippulse-nine.vercel.app. Its Google web client uses the exact redirect URI `https://clippulse-nine.vercel.app/api/auth/callback/google`. The client belongs to the shared Google project `clipify-ca9bb`. Avoid changing project-wide branding or audience settings without checking the other clients.
+
+Neon supplies the pooled DATABASE_URL for app traffic and DATABASE_URL_UNPOOLED for Prisma CLI operations. Both are production-only. The Vercel build runs migrations and database checks after compilation on production deployments. Review migration safety before deployment because the previous version can still serve traffic while migrations run. Use a separate database and OAuth credentials for any previews. Do not copy the production database credentials into a preview or local test environment.
+
+## Production rollout
+
+1. Provision PostgreSQL with verified TLS and automated backups. Test a restore, then review the migrations and take a backup before applying changes. Never seed production.
+2. Set DATABASE_URL, AUTH_URL (the public HTTPS origin), AUTH_GOOGLE_ID, AUTH_GOOGLE_SECRET and AUTH_SECRET in the deployment secret manager. Generate AUTH_SECRET with `node -e "console.log(require('node:crypto').randomBytes(32).toString('base64url'))"`. Keep it stable across instances.
+3. Register the exact public origin followed by `/api/auth/callback/google` as the Google redirect URI. Check the consent screen audience and publish status. Allow only the canonical host at the reverse proxy.
+4. Run `npm run db:deploy` once per release with migration permissions. Run `npm run check:production` with runtime settings to validate configuration, database reads and migration status. This check cannot authenticate Google credentials.
+5. Start with `npm start` behind HTTPS. With two verified Google accounts, check first login, both roles, private campaign access, sign-out and returning login. Confirm each account retains its role. Monitor callback failures, database errors and server failures. Keep the previous compatible build available for rollback.
