@@ -20,7 +20,11 @@ const campaignInput = z.object({
     .trim()
     .url()
     .max(2048)
-    .refine((value) => value.startsWith("http://") || value.startsWith("https://")),
+    .refine((value) => {
+      if (!/^https?:\/\//.test(value) || !URL.canParse(value)) return false;
+      const url = new URL(value);
+      return !url.username && !url.password;
+    }),
   cpmRate: z.string().regex(/^\d{1,6}(?:\.\d{1,4})?$/),
   totalBudget: z
     .string()
@@ -202,29 +206,25 @@ export async function submitClip(formData: FormData): Promise<void> {
     throw error;
   }
 
-  const campaign = await prisma.campaign.findFirst({
-    where: {
-      id: campaignId.data,
-      status: "ACTIVE",
-      remainingBudget: { gt: 0 },
-      members: { some: { clipperId } },
-    },
-    select: { id: true },
-  });
-  if (!campaign) {
-    fail("/clipper", "This campaign is not accepting submissions.");
-  }
-
   try {
-    await prisma.submission.create({
-      data: {
-        campaignId: campaign.id,
-        clipperId,
-        platform: normalized.platform,
-        rawUrl: rawUrl.data,
-        normalizedUrl: normalized.normalizedUrl,
-        platformVideoId: normalized.platformVideoId,
-      },
+    await prisma.$transaction(async tx => {
+      const accepting = await tx.$queryRaw<{ id: string }[]>`
+        SELECT c.id FROM "Campaign" c
+        JOIN "CampaignMember" m ON m."campaignId" = c.id
+        WHERE c.id = ${campaignId.data}::uuid AND m."clipperId" = ${clipperId}::uuid
+          AND c.status = 'ACTIVE' AND c."remainingBudget" > 0 FOR SHARE OF c, m`;
+      if (!accepting.length) fail("/clipper", "This campaign is not accepting submissions.");
+      // A TikTok username can change without changing the video ID.
+      const { platform, platformVideoId, normalizedUrl } = normalized;
+      if (platform === "TIKTOK" && platformVideoId) {
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(7541, hashtext(${platformVideoId}))`;
+        if (await tx.submission.findFirst({ where: { platform, platformVideoId }, select: { id: true } })) {
+          fail("/clipper", "This link has already been submitted.");
+        }
+      }
+      await tx.submission.create({
+        data: { campaignId: campaignId.data, clipperId, platform, rawUrl: rawUrl.data, normalizedUrl, platformVideoId },
+      });
     });
   } catch (error) {
     if (isUniqueConstraintError(error)) {
@@ -243,21 +243,13 @@ export async function joinCampaign(formData: FormData): Promise<void> {
     fail("/clipper", "Enter a valid campaign invite code.");
   }
 
-  const campaign = await prisma.campaign.findFirst({
-    where: {
-      inviteCode: inviteCode.data,
-      status: "ACTIVE",
-      remainingBudget: { gt: 0 },
-    },
-    select: { id: true },
-  });
-  if (!campaign) {
-    fail("/clipper", "This invite is invalid or the campaign is no longer accepting clippers.");
-  }
-
   try {
-    await prisma.campaignMember.create({
-      data: { campaignId: campaign.id, clipperId },
+    await prisma.$transaction(async tx => {
+      const [campaign] = await tx.$queryRaw<{ id: string }[]>`
+        SELECT id FROM "Campaign" WHERE "inviteCode" = ${inviteCode.data}
+          AND status = 'ACTIVE' AND "remainingBudget" > 0 FOR SHARE`;
+      if (!campaign) fail("/clipper", "This invite is invalid or the campaign is no longer accepting clippers.");
+      await tx.campaignMember.create({ data: { campaignId: campaign.id, clipperId } });
     });
   } catch (error) {
     if (isUniqueConstraintError(error)) {
@@ -299,6 +291,14 @@ export async function recordVerifiedViews(formData: FormData): Promise<void> {
 
   await prisma.$transaction(
     async (tx) => {
+      // Serialize reviews sharing a budget and exclude payment until commit.
+      // Read balances only after both locks have been acquired.
+      const locked = await tx.$queryRaw<{ id: string }[]>`
+        SELECT s.id FROM "Submission" s
+        JOIN "Campaign" c ON c.id = s."campaignId"
+        WHERE s.id = ${submissionId.data}::uuid AND c."creatorId" = ${creatorId}::uuid
+        FOR UPDATE OF c, s`;
+      if (!locked.length) fail("/creator", "This submission is no longer available for review.");
       const submission = await tx.submission.findFirst({
         where: {
           id: submissionId.data,
@@ -313,6 +313,7 @@ export async function recordVerifiedViews(formData: FormData): Promise<void> {
       if (views.data < submission.verifiedViews) {
         fail("/creator", "Verified views cannot be reduced.");
       }
+      if (submission.status === "APPROVED" && views.data === submission.verifiedViews) return;
 
       const earnedCents = calculateEarningsCents(
         views.data,
@@ -350,7 +351,7 @@ export async function recordVerifiedViews(formData: FormData): Promise<void> {
         },
       });
     },
-    { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
+    { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted },
   ).catch((error: unknown) => {
     if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2034") {
       fail("/creator", "Another review changed the budget. Check the latest balance and try again.");
@@ -390,16 +391,24 @@ export async function markSubmissionPaid(formData: FormData): Promise<void> {
     fail("/creator", "Invalid submission.");
   }
 
+  const views = z.string().regex(/^\d{1,10}$/).transform(Number)
+    .pipe(z.number().max(2_147_483_647)).safeParse(formData.get("expectedViews"));
+  const amount = z.string().regex(/^\d{1,10}\.\d{2}$/).safeParse(formData.get("expectedAmount"));
+  if (!views.success || !amount.success) fail("/creator", "Check the latest earnings before recording payment.");
+  const expected = {
+    id: submissionId.data,
+    campaign: { creatorId },
+    verifiedViews: views.data,
+    earnedAmount: new Prisma.Decimal(amount.data),
+  };
   const result = await prisma.submission.updateMany({
-    where: {
-      id: submissionId.data,
-      campaign: { creatorId },
-      status: "APPROVED",
-    },
+    where: { ...expected, status: "APPROVED" },
     data: { status: "PAID" },
   });
-  if (result.count === 0) {
-    fail("/creator", "Only approved submissions can be marked as paid.");
+  if (!result.count && !await prisma.submission.findFirst({
+    where: { ...expected, status: "PAID" }, select: { id: true },
+  })) {
+    fail("/creator", "The review changed. Check the latest earnings before recording payment.");
   }
   revalidatePath("/creator");
   revalidatePath("/clipper");

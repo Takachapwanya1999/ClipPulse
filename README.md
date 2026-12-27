@@ -39,10 +39,10 @@ For interactive demo accounts, sign in with each Google account before seeding. 
 - Campaign creation and editing/deletion are limited to drafts; status changes follow draft → active → paused/completed transitions.
 - Campaigns are invite-only. Creators share a generated invite code; clippers must join before they can submit links.
 - Clip URLs are canonicalized and globally unique. Only YouTube Shorts, TikTok, and Instagram Reels links are accepted.
-- View counts are entered manually by the owning creator. Every saved verification creates a timestamped snapshot; no platform metrics are guessed or scraped.
+- View counts are entered manually by the owning creator. The first approval and each increase create a timestamped snapshot. Repeating the same approved count leaves the history unchanged.
 - PostgreSQL constraints enforce non-negative view/earning values and campaign budget bounds in addition to the application checks.
-- CPM calculations use decimal strings and integer cents. Budget allocation and submission approval run in a serializable database transaction; an approval that exceeds the remaining budget is rejected.
-- “Mark as paid” records an external payment as completed; it does not initiate a transfer.
+- CPM calculations use decimal strings and integer cents. A transaction locks the submission and campaign before reading the balance. Reviews sharing a budget wait for each other. An approval that exceeds the remaining budget is rejected.
+- “Mark as paid” records an external payment without moving money. The server checks ownership, status, verified views and amount in one conditional update. Duplicate requests for an identical paid snapshot are safe to repeat. Reconcile external payments separately before retrying any actual transfer.
 - TikTok short links are kept distinct from their expanded video URLs until a platform resolver is configured.
 
 ## Release checks
@@ -50,6 +50,10 @@ For interactive demo accounts, sign in with each Google account before seeding. 
 Run `npm ci`, `npm run lint`, `npm test`, `npm run build`, `npm run typecheck` and `npm run test:e2e` with Node 22. The build requires a DATABASE_URL value and can use `postgresql://localhost:5432/build_only` without connecting. Supply the real connection string at runtime.
 
 The browser suite needs Chrome and the PostgreSQL server tools on PATH or in PG_BIN. On Windows set `$env:PG_BIN = 'C:\Program Files\PostgreSQL\17\bin'` in PowerShell. Run as an unprivileged user with ports 3219 and 55437 free. The suite uses the last production build, initializes a disposable PostgreSQL cluster, applies the migrations and checks the database. It replaces Google discovery, consent and token exchange only inside the test processes. Real Google credentials are unnecessary for CI.
+
+Run `npm audit --omit=dev` for production dependency advisories. The local browser suite checks role redirects, private campaign visibility, session revocation, concurrent approvals, stale payment forms and five simultaneous payment requests. A test-only database trigger counts payment updates. The load check makes 120 signed-in dashboard requests across two accounts with 12 concurrent workers and 12 additional dashboard observers. All observers must display a campaign pause. Establish hosting capacity separately with representative account sizes and traffic in staging.
+
+After the tests, the runner uses pg_dump, createdb, pg_restore and psql from the same PostgreSQL installation to restore the disposable fixture and compare the ledger. Production backups and provider recovery settings require separate verification.
 
 ## Vercel production
 
@@ -64,3 +68,21 @@ Neon supplies the pooled DATABASE_URL for app traffic and DATABASE_URL_UNPOOLED 
 3. Register the exact public origin followed by `/api/auth/callback/google` as the Google redirect URI. Check the consent screen audience and publish status. Allow only the canonical host at the reverse proxy.
 4. Run `npm run db:deploy` once per release with migration permissions. Run `npm run check:production` with runtime settings to validate configuration, database reads and migration status. This check cannot authenticate Google credentials.
 5. Start with `npm start` behind HTTPS. With two verified Google accounts, check first login, both roles, private campaign access, sign-out and returning login. Confirm each account retains its role. Monitor callback failures, database errors and server failures. Keep the previous compatible build available for rollback.
+
+## Live dashboard updates
+
+The Creator and Clipper dashboards subscribe to the authenticated `/api/dashboard/events` stream. PostgreSQL triggers notify the affected accounts after each transaction commits. The browser receives a refresh signal only, then loads the latest dashboard through the normal role and ownership checks.
+
+Use a direct PostgreSQL session for LISTEN. Set `DATABASE_URL_UNPOOLED` when `DATABASE_URL` uses a transaction pooler. Each active server instance shares one listener among connected tabs. Streams rotate after 90–105 seconds to recheck sessions. The browser reconnects automatically and refreshes on reconnect or tab return. During stream errors the dashboard falls back to a 10-second refresh interval.
+
+Hidden or frozen dashboards close their streams and stop polling. Returning to the tab or refocusing a visible window requests fresh data immediately, bypassing the notification timer. The first stream message checks again for updates committed during reconnection.
+
+The browser test checks that submissions, earnings changes, budget exhaustion and payment status propagate across two independent sessions without a manual refresh. It simulates returning to both dashboards and recording a payment while the Clipper tab is hidden. For deployments, verify both dashboards are running the new build before testing.
+
+## Operations
+
+GitHub Actions runs `.github/workflows/uptime.yml` twice an hour and supports manual runs. It checks production readiness and the sign-in page, retrying twice before failing. Verify failed-run notifications in GitHub. The probe does not complete an OAuth login. Readiness checks are shared for 15 seconds per instance and return only a status. On failure, check Vercel logs and Neon availability before rolling back a release.
+
+For the capacity exercise, set `CLIPPULSE_CAPACITY=500` when running `npm run test:e2e` after building. The runner creates an isolated cluster with 100 creators, 400 clippers and 2,000 submissions. It opens 500 local streams and requests all dashboards concurrently three times. Review errors, latency percentiles and notification delivery. Unset the variable for regular tests. Repeat on representative infrastructure before committing to a traffic target.
+
+For a recovery drill, use Neon Backup & Restore on main. Preview a known historical timestamp. Compare submission counts, earnings, paid statuses and remaining budgets with independent records. For a cutover, pause writes and reconcile external payments made after the recovery point before reopening. Do not overwrite main during a drill.

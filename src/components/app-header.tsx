@@ -1,3 +1,4 @@
+import { DashboardUpdates } from "./dashboard-updates";
 import Link from "next/link";
 import { signOutUser } from "@/app/auth-actions";
 
@@ -10,6 +11,7 @@ export function AppHeader({
 }) {
   return (
     <header className="topbar">
+      <DashboardUpdates />
       <Link className="brand" href="/">CLIPPULSE</Link>
       <nav>
         <span className="muted">{name || "Account"} · {role.toLowerCase()}</span>

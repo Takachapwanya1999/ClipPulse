@@ -33,14 +33,20 @@ export default async function ClipperDashboard({
         remainingBudget: { gt: 0 },
         members: { some: { clipperId: session.user.id } },
       },
+      select: { id: true, title: true, podcastName: true, episodeOrDriveUrl: true, guidelines: true, cpmRate: true },
       orderBy: { createdAt: "desc" },
     }),
     prisma.submission.findMany({
       where: { clipperId: session.user.id },
       orderBy: { createdAt: "desc" },
-      include: {
-        campaign: true,
-        snapshots: { orderBy: { capturedAt: "desc" }, take: 5 },
+      select: {
+        id: true, status: true, normalizedUrl: true, currentViews: true,
+        verifiedViews: true, earnedAmount: true, lastCheckedAt: true,
+        campaign: { select: { title: true, podcastName: true } },
+        snapshots: {
+          select: { id: true, viewCount: true, capturedAt: true },
+          orderBy: { capturedAt: "desc" }, take: 5,
+        },
       },
     }),
   ]);

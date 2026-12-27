@@ -33,7 +33,24 @@ try {
     env: { ...process.env, AUTH_URL: "https://example.test", AUTH_GOOGLE_ID: "fixture.apps.googleusercontent.com" },
   });
   run("prisma/build/index.js", "migrate", "status");
-  run("@playwright/test/cli", "test");
+  run("@playwright/test/cli", "test", process.env.CLIPPULSE_CAPACITY === "500" ? "capacity.spec.ts" : "campaign.spec.ts");
+  // Rehearse a restore inside this run's disposable cluster only.
+  const local = ["-h", "127.0.0.1", "-p", "55437", "-U", "postgres", "-w"];
+  const archive = join(root, "fixture.dump");
+  process.env.PGPASSWORD = password;
+  pg("pg_dump", [...local, "-Fc", "-f", archive, "postgres"]);
+  pg("createdb", [...local, "restore_check"]);
+  pg("pg_restore", [...local, "--exit-on-error", "-d", "restore_check", archive]);
+  const ledger = `SELECT c.title, c."remainingBudget", s."platformVideoId", s.status,
+    s."earnedAmount", s."verifiedViews", count(v.id)
+    FROM "Campaign" c JOIN "Submission" s ON s."campaignId" = c.id
+    LEFT JOIN "ViewSnapshot" v ON v."submissionId" = s.id
+    GROUP BY c.id, s.id ORDER BY c.id, s.id`;
+  const read = database => execFileSync(join(process.env.PG_BIN || "", "psql"),
+    [...local, "-XAt", "-v", "ON_ERROR_STOP=1", "-d", database, "-c", ledger], { encoding: "utf8" });
+  const original = read("postgres");
+  if (!original.trim() || original !== read("restore_check")) throw new Error("Fixture ledger restore mismatch");
+  console.log("Local backup restored. All submission balances, statuses and snapshot counts match.");
 } finally {
   if (started) pg("pg_ctl", ["-D", data, "-m", "fast", "-w", "stop"]);
   rmSync(root, { recursive: true, force: true, maxRetries: 3 });

@@ -40,7 +40,11 @@ export default async function CreatorDashboard({
       include: {
         submissions: {
           orderBy: { createdAt: "desc" },
-          include: { clipper: true },
+          select: {
+            id: true, status: true, platform: true, normalizedUrl: true,
+            currentViews: true, verifiedViews: true, earnedAmount: true,
+            clipper: { select: { name: true, email: true } },
+          },
         },
       },
     }),
@@ -262,6 +266,8 @@ export default async function CreatorDashboard({
                             {submission.status === "APPROVED" ? (
                               <form action={markSubmissionPaid}>
                                 <input type="hidden" name="submissionId" value={submission.id} />
+                                <input type="hidden" name="expectedViews" value={submission.verifiedViews} />
+                                <input type="hidden" name="expectedAmount" value={submission.earnedAmount.toFixed(2)} />
                                 <button className="button button-primary" type="submit">
                                   Mark as paid (external)
                                 </button>
