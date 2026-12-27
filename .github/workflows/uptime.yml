@@ -1,0 +1,35 @@
+name: ClipPulse production health
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '13,43 * * * *'
+  push:
+    branches: [main]
+    paths: ['.github/workflows/uptime.yml']
+permissions: {}
+jobs:
+  health:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Check database readiness and Google sign-in page
+        shell: bash
+        run: |
+          set -eu
+          base=https://clippulse-nine.vercel.app
+          check() {
+            local path="$1" expected="$2" status
+            for try in 1 2 3; do
+              if status=$(curl -sS --max-time 15 -o "$RUNNER_TEMP/response" -w '%{http_code}' "$base/$path") &&
+                [[ "$status" == 200 ]] && grep -Fq "$expected" "$RUNNER_TEMP/response"; then
+                echo "$path passed"
+                return 0
+              fi
+              echo "::warning::$path failed on attempt $try (HTTP $status)"
+              if [[ "$try" != 3 ]]; then sleep 16; fi
+            done
+            echo "::error::$path failed three checks"
+            return 1
+          }
+          check api/health '"status":"ok"'
+          check sign-in 'Continue with Google'
