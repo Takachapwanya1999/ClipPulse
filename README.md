@@ -71,7 +71,7 @@ Neon supplies the pooled DATABASE_URL for app traffic and DATABASE_URL_UNPOOLED 
 
 ## Live dashboard updates
 
-The Creator and Clipper dashboards subscribe to the authenticated `/api/dashboard/events` stream. PostgreSQL triggers notify the affected accounts after each transaction commits. The browser receives a refresh signal only, then loads the latest dashboard through the normal role and ownership checks.
+The Creator and Clipper dashboards subscribe to the authenticated `/api/dashboard/events` stream. PostgreSQL triggers notify the affected accounts after each transaction commits. Before sending a fresh dashboard snapshot, the server checks the session, account and role again. It uses the same account-specific queries as the initial page. If the session is revoked the server requests a page refresh and closes the stream.
 
 Use a direct PostgreSQL session for LISTEN. Set `DATABASE_URL_UNPOOLED` when `DATABASE_URL` uses a transaction pooler. Each active server instance shares one listener among connected tabs. Streams rotate after 90–105 seconds to recheck sessions. The browser reconnects automatically and refreshes on reconnect or tab return. During stream errors the dashboard falls back to a 10-second refresh interval.
 
@@ -83,6 +83,6 @@ The browser test checks that submissions, earnings changes, budget exhaustion an
 
 GitHub Actions runs `.github/workflows/uptime.yml` twice an hour and supports manual runs. It checks production readiness and the sign-in page, retrying twice before failing. Verify failed-run notifications in GitHub. The probe does not complete an OAuth login. Readiness checks are shared for 15 seconds per instance and return only a status. On failure, check Vercel logs and Neon availability before rolling back a release.
 
-For the capacity exercise, set `CLIPPULSE_CAPACITY=500` when running `npm run test:e2e` after building. The runner creates an isolated cluster with 100 creators, 400 clippers and 2,000 submissions. It opens 500 local streams and requests all dashboards concurrently three times. Review errors, latency percentiles and notification delivery. Unset the variable for regular tests. Repeat on representative infrastructure before committing to a traffic target.
+For the capacity exercise, set `CLIPPULSE_CAPACITY=500` when running `npm run test:e2e` after building. The runner creates an isolated cluster with 100 creators, 400 clippers and 2,000 submissions. It opens 500 local streams and requests all dashboards concurrently three times. It checks account isolation, campaign state and session revocation. Report full HTML response times separately from live snapshot delivery. Neither includes browser rendering. The default is one server process. Set `CLIPPULSE_INSTANCES` to 2, 4, 6 or 8 to distribute requests across local processes sharing the same database. Unset both variables for regular tests. Repeat on representative infrastructure before committing to a traffic target.
 
 For a recovery drill, use Neon Backup & Restore on main. Preview a known historical timestamp. Compare submission counts, earnings, paid statuses and remaining budgets with independent records. For a cutover, pause writes and reconcile external payments made after the recovery point before reopening. Do not overwrite main during a drill.

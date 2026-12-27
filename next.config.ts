@@ -1,6 +1,8 @@
 import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
+  // Vercel compresses HTML at the CDN. Avoid per-response zlib work in Node.
+  compress: false,
   poweredByHeader: false,
   async headers() {
     return [{

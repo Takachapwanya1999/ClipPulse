@@ -1,4 +1,6 @@
 import { auth } from "@/auth";
+import { AsyncLocalStorage } from "node:async_hooks";
+import { clipperDashboard, creatorCampaigns } from "@/lib/dashboard-data";
 import { subscribe } from "@/lib/dashboard-events";
 
 export const runtime = "nodejs";
@@ -10,6 +12,10 @@ export async function GET(request: Request) {
   if (!userId || !session.user.onboardingComplete) {
     return new Response(null, { status: 401, headers: { "Cache-Control": "no-store" } });
   }
+  const role = session.user.role;
+  // PostgreSQL notifications run on a shared connection. Bind auth() to
+  // this request, never the request that first opened the listener.
+  const currentUser = AsyncLocalStorage.bind(async () => (await auth())?.user);
 
   const encoder = new TextEncoder();
   let cleanup: () => void;
@@ -30,11 +36,36 @@ export async function GET(request: Request) {
       const heartbeat = setInterval(() => send(": keepalive\n\n"), 15000);
       // Reconnect before the platform timeout and recheck the database session.
       const expiry = setTimeout(close, 90000 + Math.floor(Math.random() * 15000));
-      const unsubscribe = subscribe({
-        userId,
-        refresh: () => send("data: refresh\n\n"),
-        close,
-      });
+      let busy = false;
+      let dirty = false;
+      async function refresh() {
+        dirty = true;
+        if (busy || closed) return;
+        busy = true;
+        try {
+          while (dirty && !closed) {
+            dirty = false;
+            const user = await currentUser();
+            if (!user || user.id !== userId || user.role !== role || !user.onboardingComplete) {
+              send("data: refresh\n\n");
+              close();
+              return;
+            }
+            const data = role === "CREATOR"
+              ? await creatorCampaigns(user.id)
+              : await clipperDashboard(user.id);
+            if (!dirty && !closed) {
+              send(`data: ${JSON.stringify({ userId, role, data })}\n\n`);
+            }
+          }
+        } catch {
+          // A failed read must trigger the normal reconnect/polling path.
+          close();
+        } finally {
+          busy = false;
+        }
+      }
+      const unsubscribe = subscribe({ userId, refresh, close });
       cleanup = () => {
         closed = true;
         clearInterval(heartbeat);

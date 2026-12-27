@@ -11,9 +11,12 @@ async function setHidden(page: Page, hidden: boolean) {
   }, hidden);
 }
 
-async function returnToDashboard(page: Page) {
-  const fresh = page.waitForRequest(request =>
+async function returnToDashboard(page: Page, blocked: boolean) {
+  const fresh = blocked ? page.waitForRequest(request =>
     request.headers().rsc === "1" && new URL(request.url()).pathname === new URL(page.url()).pathname,
+    { timeout: 2000 },
+  ) : page.waitForResponse(response =>
+    response.url().endsWith("/api/dashboard/events") && response.status() === 200,
     { timeout: 2000 },
   );
   await setHidden(page, false);
@@ -85,7 +88,7 @@ test("private campaign from onboarding through recorded payment", async ({ page,
   await clipper.locator("summary").click();
   await expect(clipper.getByText("Use subtitles")).toBeVisible();
   await setHidden(page, true);
-  await returnToDashboard(page);
+  await returnToDashboard(page, blocked);
   await expect(page.getByText("Pause", { exact: true })).toBeVisible();
   for (const suffix of ["", "?feature=share"]) {
     await clipper.selectOption("#campaignId", { index: 1 });
@@ -120,9 +123,9 @@ test("private campaign from onboarding through recorded payment", async ({ page,
   await page.getByText("Mark as paid (external)").click();
   await expect(page.getByText("PAID", { exact: true })).toBeVisible();
   await expect(clipper.getByText("APPROVED", { exact: true })).toBeVisible();
-  await returnToDashboard(clipper);
-  await expect(clipper.getByText("Earned: $5.00")).toBeVisible();
-  await expect(clipper.getByText("PAID", { exact: true })).toBeVisible();
+  await returnToDashboard(clipper, blocked);
+  await expect(clipper.getByText("PAID", { exact: true })).toBeVisible({ timeout: 2000 });
+  await expect(clipper.getByText("Earned: $5.00")).toHaveCount(1);
   await clipper.getByText("Sign out").click();
   await expect(clipper).toHaveURL(/sign-in/);
   expect((await clipper.request.get("/api/dashboard/events")).status()).toBe(401);

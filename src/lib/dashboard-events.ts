@@ -6,10 +6,12 @@ type Subscriber = { userId: string; refresh: () => void; close: () => void };
 // never through the transaction pooler, and release it when the last tab leaves.
 const subscribers = new Set<Subscriber>();
 let listener: Client | undefined;
+let ready = false;
 
 function disconnect(client: Client) {
   if (listener !== client) return;
   listener = undefined;
+  ready = false;
   void client.end().catch(() => {});
   for (const subscriber of [...subscribers]) subscriber.close();
 }
@@ -27,6 +29,7 @@ async function listen(client: Client) {
     await client.connect();
     await client.query("LISTEN clippulse_dashboard");
     if (listener !== client) return;
+    ready = true;
     // Catch commits between rendering the dashboard and establishing LISTEN.
     for (const subscriber of subscribers) subscriber.refresh();
   } catch {
@@ -43,7 +46,7 @@ export function subscribe(subscriber: Subscriber) {
       keepAlive: true,
     });
     void listen(listener);
-  } else {
+  } else if (ready) {
     subscriber.refresh();
   }
   return () => {

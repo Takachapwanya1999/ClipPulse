@@ -1,10 +1,21 @@
 "use client";
 
-import { useEffect } from "react";
+import { useEffect, useEffectEvent, useState } from "react";
 import { useRouter } from "next/navigation";
 
-export function DashboardUpdates() {
+export function useDashboard<T>(userId: string, role: "CLIPPER" | "CREATOR", initial: T) {
   const router = useRouter();
+  const [update, setUpdate] = useState<{ base: T; data: T }>();
+  const receive = useEffectEvent((message: string) => {
+    if (message !== "refresh") {
+      const snapshot = JSON.parse(message);
+      if (snapshot.userId === userId && snapshot.role === role) {
+        setUpdate({ base: initial, data: snapshot.data });
+        return;
+      }
+    }
+    router.refresh();
+  });
 
   useEffect(() => {
     let source: EventSource | undefined;
@@ -28,11 +39,18 @@ export function DashboardUpdates() {
     function connect() {
       if (document.hidden || !navigator.onLine || (source && source.readyState !== EventSource.CLOSED)) return;
       source = new EventSource("/api/dashboard/events");
-      source.onmessage = () => {
+      source.onmessage = event => {
+        clearTimeout(pending);
+        pending = undefined;
         stopFallback();
-        refresh();
+        receive(event.data);
       };
       source.onerror = () => {
+        if (pending) {
+          clearTimeout(pending);
+          pending = undefined;
+          refresh();
+        }
         // Chrome can permanently close a blocked stream. Retry closed
         // streams alongside polling, leaving native retries alone.
         fallback ??= setInterval(() => {
@@ -61,8 +79,17 @@ export function DashboardUpdates() {
       // A background timer can remain throttled even after the tab returns.
       clearTimeout(pending);
       pending = undefined;
-      router.refresh();
-      connect();
+      if (source?.readyState === EventSource.OPEN) {
+        router.refresh();
+      } else {
+        // A new stream delivers the current data. Only request another
+        // page if the connection stalls or fails.
+        connect();
+        pending = setTimeout(() => {
+          pending = undefined;
+          router.refresh();
+        }, 1500);
+      }
     }
 
     function visibilityChanged() {
@@ -93,7 +120,9 @@ export function DashboardUpdates() {
       document.removeEventListener("freeze", disconnect);
       document.removeEventListener("resume", resume);
     };
-  }, [router]);
+  }, [router, userId, role]);
 
-  return null;
+  // A form action may return new server props. Never mask those with a
+  // snapshot belonging to a previous render or account.
+  return update && update.base === initial ? update.data : initial;
 }

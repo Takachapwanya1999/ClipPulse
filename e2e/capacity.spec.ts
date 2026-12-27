@@ -15,20 +15,34 @@ test("500 synthetic dashboards with active streams", async () => {
     n, id: randomUUID(), token: randomUUID(), role: n % 5 ? "clipper" : "creator",
     campaign: "Capacity " + Math.floor(n / 5),
   }));
-  const origin = "http://127.0.0.1:3219";
+  const instances = Number(process.env.CLIPPULSE_INSTANCES ?? 1);
+  console.log("Dashboard server instances", instances);
+  const origin = (n: number) => "http://127.0.0.1:" + (3219 + n % instances);
   const stats = (name: string, times: number[]) => {
     times.sort((a, b) => a - b);
     console.log(name, { count: times.length, p50: times[249], p95: times[474], max: times.at(-1) });
   };
   await db.connect();
   try {
+    if (process.env.PROFILE_DASHBOARD) {
+      for (const path of ["/api/health", "/sign-in"]) {
+        await (await fetch(origin(0) + path)).text();
+        stats(path + " baseline ms", await Promise.all(users.map(async ({ n }) => {
+          const start = Date.now();
+          const res = await fetch(origin(n) + path);
+          await res.text();
+          if (!res.ok) throw new Error("Profile request failed");
+          return Date.now() - start;
+        })));
+      }
+    }
     await db.query(`CREATE TEMP TABLE fixtures AS SELECT * FROM json_to_recordset($1::json)
       AS f(n int, id uuid, token text, role text, campaign text)`, [JSON.stringify(users)]);
     await db.query(`
       INSERT INTO "User" (id, email, role, "onboardingComplete", "updatedAt")
         SELECT id, n||'@capacity.test', upper(role)::"UserRole", true, now() FROM fixtures;
       INSERT INTO "Session" (id, "userId", "sessionToken", expires)
-        SELECT gen_random_uuid()::text, id, token, now()+interval '15 minutes' FROM fixtures;
+        SELECT gen_random_uuid()::text, id, token, (now() AT TIME ZONE 'UTC')+interval '15 minutes' FROM fixtures;
       INSERT INTO "Campaign" (id,"creatorId","inviteCode",title,"podcastName","episodeOrDriveUrl",
         "cpmRate","totalBudget","remainingBudget",status,"updatedAt")
         SELECT gen_random_uuid(), id, gen_random_uuid()::text, campaign, 'Sample', 'https://example.test/',
@@ -43,42 +57,59 @@ test("500 synthetic dashboards with active streams", async () => {
         WHERE f.role='clipper';
     `);
     const headers = (token: string) => ({ cookie: "authjs.session-token=" + token });
-    const readers: ReadableStreamDefaultReader<Uint8Array>[] = [];
-    async function signal(reader: ReadableStreamDefaultReader<Uint8Array>) {
+    type User = typeof users[number];
+    const readers = new Map<User, ReadableStreamDefaultReader<Uint8Array>>();
+    async function signal(user: User, paused = false, revoked = false) {
+      const reader = readers.get(user)!;
+      const decoder = new TextDecoder();
       let text = "";
-      while (!text.includes("data: refresh")) {
+      while (!text.includes("data: ") || !text.endsWith("\n\n")) {
         const chunk = await reader.read();
         if (chunk.done) throw new Error("Live connection ended early");
-        text += new TextDecoder().decode(chunk.value);
+        text += decoder.decode(chunk.value, { stream: true });
+      }
+      if (revoked) {
+        expect(text.split("\n").filter(line => line.startsWith("data:"))).toEqual(["data: refresh"]);
+        return;
+      }
+      const snapshot = JSON.parse(text.split("data: ").at(-1)!);
+      const { data } = snapshot;
+      const creator = user.role === "creator";
+      const titles = new Set(text.match(/Capacity [0-9]+/g));
+      if (snapshot.userId !== user.id || snapshot.role !== user.role.toUpperCase()
+        || titles.size !== 1 || !titles.has(user.campaign)
+        || (creator ? data[0].submissions.length !== 20 || data[0].status !== (paused ? "PAUSED" : "ACTIVE")
+          : data.submissions.length !== 5 || data.campaigns.length !== (paused ? 0 : 1)
+            || text.includes('"inviteCode"'))) {
+        throw new Error("Wrong stream owner, state or submission count");
       }
     }
     const opened = Date.now();
     for (let i = 0; i < users.length; i += 25) {
       await Promise.all(users.slice(i, i+25).map(async user => {
-        const res = await fetch(origin + "/api/dashboard/events", {
+        const res = await fetch(origin(user.n) + "/api/dashboard/events", {
           signal: stop.signal, headers: headers(user.token), redirect: "error",
         });
         if (res.status !== 200 || !res.body) throw new Error("Stream HTTP " + res.status);
-        const reader = res.body.getReader();
-        await signal(reader);
-        readers.push(reader);
+        readers.set(user, res.body.getReader());
+        await signal(user);
       }));
     }
-    console.log("Streams ready", readers.length, Date.now() - opened, "ms");
+    console.log("Streams ready", readers.size, Date.now() - opened, "ms");
     for (const phase of ["initial", "paused", "resumed"]) {
       if (phase !== "initial") {
         const start = Date.now();
         await db.query(`UPDATE "Campaign" SET status=$1 WHERE "creatorId" IN (SELECT id FROM fixtures)`,
           [phase === "paused" ? "PAUSED" : "ACTIVE"]);
-        stats(phase + " notification ms", await Promise.all(readers.map(async reader => {
-          await signal(reader);
+        stats(phase + " full live update ms", await Promise.all(users.map(async user => {
+          await signal(user, phase === "paused");
           return Date.now() - start;
         })));
       }
       const wave = Date.now();
       const results = await Promise.allSettled(users.map(async user => {
         const start = Date.now();
-        const res = await fetch(origin + "/" + user.role, {
+        const res = await fetch(origin(user.n) + "/" + user.role, {
           headers: headers(user.token), signal: AbortSignal.timeout(30000), redirect: "error",
         });
         const html = await res.text();
@@ -103,6 +134,11 @@ test("500 synthetic dashboards with active streams", async () => {
       stats(phase + " dashboard ms", times);
       console.log("Wave duration ms", Date.now() - wave, "errors", results.length - times.length);
       expect.soft(times.length).toBe(500);
+    }
+    for (const user of users.slice(0, 2)) {
+      await db.query('DELETE FROM "Session" WHERE "sessionToken"=$1', [user.token]);
+      await db.query("SELECT pg_notify('clippulse_dashboard', $1)", [user.id]);
+      await signal(user, false, true);
     }
   } finally {
     stop.abort();
