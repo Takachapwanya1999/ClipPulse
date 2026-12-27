@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { randomBytes } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -17,6 +17,9 @@ let started = false;
 try {
   writeFileSync(passwordFile, password, { mode: 0o600 });
   pg("initdb", ["-D", data, "-U", "postgres", "-A", "scram-sha-256", "--pwfile", passwordFile, "-E", "UTF8", "--locale=C"]);
+  // All fixture clients use loopback TCP. Debian's default socket directory
+  // is owned by postgres and is unavailable to an unprivileged CI runner.
+  appendFileSync(join(data, "postgresql.conf"), "\nunix_socket_directories = ''\n");
   pg("pg_ctl", ["-D", data, "-l", join(root, "pg.log"), "-o", "-h 127.0.0.1 -p 55437", "-w", "start"]);
   started = true;
   Object.assign(process.env, {
