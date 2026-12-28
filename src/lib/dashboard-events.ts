@@ -1,4 +1,5 @@
 import { Client } from "pg";
+import { databaseUrl } from "./database-url.mjs";
 
 type Subscriber = { userId: string; refresh: () => void; close: () => void };
 
@@ -41,7 +42,7 @@ export function subscribe(subscriber: Subscriber) {
   subscribers.add(subscriber);
   if (!listener) {
     listener = new Client({
-      connectionString: process.env.DATABASE_URL_UNPOOLED || process.env.DATABASE_URL,
+      connectionString: databaseUrl(process.env.DATABASE_URL_UNPOOLED || process.env.DATABASE_URL),
       connectionTimeoutMillis: 8000,
       keepAlive: true,
     });

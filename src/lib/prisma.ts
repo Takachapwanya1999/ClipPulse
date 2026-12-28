@@ -1,8 +1,9 @@
 import { PrismaPg } from "@prisma/adapter-pg";
 import { Pool } from "pg";
+import { databaseUrl as normalizeUrl } from "./database-url.mjs";
 import { PrismaClient } from "@/generated/prisma/client";
 
-const databaseUrl = process.env.DATABASE_URL;
+const databaseUrl = normalizeUrl(process.env.DATABASE_URL);
 if (!databaseUrl) {
   throw new Error("DATABASE_URL must be configured before using the database.");
 }

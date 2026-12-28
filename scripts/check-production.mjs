@@ -1,6 +1,7 @@
 import "dotenv/config";
 import { z } from "zod";
 import pg from "pg";
+import { databaseUrl } from "../src/lib/database-url.mjs";
 
 const config = z.object({
   DATABASE_URL: z.url({ protocol: /^postgres(ql)?$/ }),
@@ -19,7 +20,7 @@ if (!config.success) {
 }
 
 const db = new pg.Client({
-  connectionString: config.data.DATABASE_URL,
+  connectionString: databaseUrl(config.data.DATABASE_URL),
   connectionTimeoutMillis: 10000,
   statement_timeout: 5000,
 });
