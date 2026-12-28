@@ -1,4 +1,5 @@
 import { pool } from "./prisma";
+import { batchRead } from "./batch-read";
 
 // All amounts cross the JSON boundary as fixed-scale decimal strings.
 type Campaign = {
@@ -38,9 +39,9 @@ export type ClipperData = {
 
 // Use one consistent PostgreSQL statement per dashboard. Scope the outer
 // rows by the authenticated account and correlate each nested list by ID.
-export async function creatorCampaigns(userId: string) {
-  const result = await pool.query<CreatorCampaign>(`
-    SELECT c.id, c.title, c."podcastName", c."episodeOrDriveUrl", c.guidelines,
+const readCreators = batchRead(async ids => {
+  const result = await pool.query<CreatorCampaign & { creatorId: string }>(`
+    SELECT c."creatorId", c.id, c.title, c."podcastName", c."episodeOrDriveUrl", c.guidelines,
            c.status, c."inviteCode", c."cpmRate"::text, c."totalBudget"::text, c."remainingBudget"::text,
            (SELECT coalesce(json_agg(clip), '[]') FROM (
              SELECT s.id, s.status, s.platform, s."normalizedUrl", s."currentViews",
@@ -49,17 +50,26 @@ export async function creatorCampaigns(userId: string) {
              FROM "Submission" s JOIN "User" u ON u.id = s."clipperId"
              WHERE s."campaignId" = c.id ORDER BY s."createdAt" DESC, s.id
            ) clip) AS submissions
-    FROM "Campaign" c WHERE c."creatorId" = $1 ORDER BY c."createdAt" DESC, c.id`, [userId]);
-  return result.rows;
+    FROM "Campaign" c WHERE c."creatorId" = ANY($1::uuid[]) ORDER BY c."createdAt" DESC, c.id`, [ids]);
+  const groups = new Map<string, CreatorCampaign[]>();
+  for (const { creatorId, ...campaign } of result.rows) {
+    if (!groups.has(creatorId)) groups.set(creatorId, []);
+    groups.get(creatorId)!.push(campaign);
+  }
+  return groups;
+});
+
+export async function creatorCampaigns(userId: string) {
+  return (await readCreators(userId)) ?? [];
 }
 
-export async function clipperDashboard(userId: string) {
-  const result = await pool.query<ClipperData>(`
-    SELECT
+const readClippers = batchRead(async ids => {
+  const result = await pool.query<ClipperData & { owner: string }>(`
+    SELECT account.id AS owner,
       (SELECT coalesce(json_agg(brief), '[]') FROM (
         SELECT c.id, c.title, c."podcastName", c."episodeOrDriveUrl", c.guidelines, c."cpmRate"::text
         FROM "CampaignMember" m JOIN "Campaign" c ON c.id = m."campaignId"
-        WHERE m."clipperId" = $1 AND c.status = 'ACTIVE' AND c."remainingBudget" > 0
+        WHERE m."clipperId" = account.id AND c.status = 'ACTIVE' AND c."remainingBudget" > 0
         ORDER BY c."createdAt" DESC, c.id
       ) brief) AS campaigns,
       (SELECT coalesce(json_agg(clip), '[]') FROM (
@@ -72,7 +82,14 @@ export async function clipperDashboard(userId: string) {
                   ORDER BY "capturedAt" DESC LIMIT 5
                ) v) AS snapshots
         FROM "Submission" s JOIN "Campaign" c ON c.id = s."campaignId"
-        WHERE s."clipperId" = $1 ORDER BY s."createdAt" DESC, s.id
-      ) clip) AS submissions`, [userId]);
-  return result.rows[0];
+        WHERE s."clipperId" = account.id ORDER BY s."createdAt" DESC, s.id
+      ) clip) AS submissions
+    FROM unnest($1::uuid[]) AS account(id)`, [ids]);
+  return new Map(result.rows.map(({ owner, ...data }) => [owner, data]));
+});
+
+export async function clipperDashboard(userId: string) {
+  const data = await readClippers(userId);
+  if (!data) throw new Error("Missing clipper dashboard");
+  return data;
 }

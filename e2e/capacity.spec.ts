@@ -58,26 +58,40 @@ test("500 synthetic dashboards with active streams", async () => {
     `);
     const headers = (token: string) => ({ cookie: "authjs.session-token=" + token });
     type User = typeof users[number];
-    const readers = new Map<User, ReadableStreamDefaultReader<Uint8Array>>();
+    function correctClips(user: User, body: string) {
+      const clips = new Set(body.match(/shorts\/[0-9]{11}/g));
+      const owners = user.role === "creator" ? [1, 2, 3, 4].map(i => user.n + i) : [user.n];
+      return clips.size === owners.length * 5 && owners.every(owner =>
+        [1, 2, 3, 4, 5].every(i => clips.has("shorts/" + String(10 * owner + i).padStart(11, "0"))));
+    }
+    const readers = new Map<User, { reader: ReadableStreamDefaultReader<string>; buffer: string }>();
     async function signal(user: User, paused = false, revoked = false) {
-      const reader = readers.get(user)!;
-      const decoder = new TextDecoder();
+      const stream = readers.get(user)!;
       let text = "";
-      while (!text.includes("data: ") || !text.endsWith("\n\n")) {
-        const chunk = await reader.read();
+      // TCP can split an event or deliver a heartbeat and snapshot together.
+      // Consume exactly one data event and retain the next frame for its check.
+      while (!text) {
+        const end = stream.buffer.indexOf("\n\n");
+        if (end >= 0) {
+          const frame = stream.buffer.slice(0, end);
+          stream.buffer = stream.buffer.slice(end + 2);
+          if (frame.startsWith("data: ")) text = frame.slice(6);
+          continue;
+        }
+        const chunk = await stream.reader.read();
         if (chunk.done) throw new Error("Live connection ended early");
-        text += decoder.decode(chunk.value, { stream: true });
+        stream.buffer += chunk.value;
       }
       if (revoked) {
-        expect(text.split("\n").filter(line => line.startsWith("data:"))).toEqual(["data: refresh"]);
+        expect(text).toBe("refresh");
         return;
       }
-      const snapshot = JSON.parse(text.split("data: ").at(-1)!);
+      const snapshot = JSON.parse(text);
       const { data } = snapshot;
       const creator = user.role === "creator";
       const titles = new Set(text.match(/Capacity [0-9]+/g));
       if (snapshot.userId !== user.id || snapshot.role !== user.role.toUpperCase()
-        || titles.size !== 1 || !titles.has(user.campaign)
+        || titles.size !== 1 || !titles.has(user.campaign) || !correctClips(user, text)
         || (creator ? data[0].submissions.length !== 20 || data[0].status !== (paused ? "PAUSED" : "ACTIVE")
           : data.submissions.length !== 5 || data.campaigns.length !== (paused ? 0 : 1)
             || text.includes('"inviteCode"'))) {
@@ -91,7 +105,7 @@ test("500 synthetic dashboards with active streams", async () => {
           signal: stop.signal, headers: headers(user.token), redirect: "error",
         });
         if (res.status !== 200 || !res.body) throw new Error("Stream HTTP " + res.status);
-        readers.set(user, res.body.getReader());
+        readers.set(user, { reader: res.body.pipeThrough(new TextDecoderStream()).getReader(), buffer: "" });
         await signal(user);
       }));
     }
@@ -117,7 +131,8 @@ test("500 synthetic dashboards with active streams", async () => {
           ? (phase === "paused" ? "PAUSED" : "ACTIVE")
           : (phase === "paused" ? "There are no active campaigns" : "Campaign brief");
         const titles = new Set(html.match(/Capacity [0-9]+/g));
-        if (res.status !== 200 || titles.size !== 1 || !titles.has(user.campaign) || !html.includes(expected)) {
+        if (res.status !== 200 || titles.size !== 1 || !titles.has(user.campaign) || !html.includes(expected)
+          || !correctClips(user, html) || !res.headers.get("cache-control")?.includes("no-store")) {
           throw new Error("Unexpected dashboard or role data, HTTP " + res.status);
         }
         return Date.now() - start;
@@ -139,6 +154,11 @@ test("500 synthetic dashboards with active streams", async () => {
       await db.query('DELETE FROM "Session" WHERE "sessionToken"=$1', [user.token]);
       await db.query("SELECT pg_notify('clippulse_dashboard', $1)", [user.id]);
       await signal(user, false, true);
+      const signedOut = await fetch(origin(user.n) + "/" + user.role, {
+        headers: headers(user.token), redirect: "manual",
+      });
+      expect(signedOut.status).toBe(307);
+      expect(signedOut.headers.get("location")).toBe("/sign-in");
     }
   } finally {
     stop.abort();

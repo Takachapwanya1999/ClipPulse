@@ -2,21 +2,35 @@ import { PrismaAdapter } from "@auth/prisma-adapter";
 import NextAuth from "next-auth";
 import Google from "next-auth/providers/google";
 import { pool, prisma } from "@/lib/prisma";
+import { batchRead } from "@/lib/batch-read";
+import type { AdapterUser } from "next-auth/adapters";
+
+type SessionRow = Omit<AdapterUser, "id"> & {
+  sessionToken: string;
+  userId: string;
+  expires: Date;
+};
+
+const lookupSession = batchRead(async tokens => {
+  const { rows } = await pool.query<SessionRow>(`
+    SELECT s."sessionToken", s."userId", s.expires AT TIME ZONE 'UTC' AS expires,
+           u.name, u.email, u."emailVerified" AT TIME ZONE 'UTC' AS "emailVerified",
+           u.image, u.role, u."onboardingComplete"
+    FROM "Session" s JOIN "User" u ON u.id = s."userId"
+    WHERE s."sessionToken" = ANY($1::text[])`, [tokens]);
+  return new Map(rows.map(row => [row.sessionToken, row]));
+});
 
 export const { handlers, auth, signIn, signOut } = NextAuth({
   adapter: {
     ...PrismaAdapter(prisma),
     // Auth.js still checks expiry, renews sessions and handles revocation.
     // Read the session and its owner in a single indexed lookup.
-    async getSessionAndUser(sessionToken) {
-      const { rows: [row] } = await pool.query(`
-        SELECT s."userId", s.expires AT TIME ZONE 'UTC' AS expires, u.name, u.email,
-               u."emailVerified" AT TIME ZONE 'UTC' AS "emailVerified",
-               u.image, u.role, u."onboardingComplete"
-        FROM "Session" s JOIN "User" u ON u.id = s."userId"
-        WHERE s."sessionToken" = $1`, [sessionToken]);
+    async getSessionAndUser(token) {
+      if (token.includes("\0")) return null;
+      const row = await lookupSession(token);
       if (!row) return null;
-      const { userId, expires, ...profile } = row;
+      const { userId, expires, sessionToken, ...profile } = row;
       return {
         session: { sessionToken, userId, expires },
         user: { id: userId, ...profile },
