@@ -1,6 +1,7 @@
 import { test, expect } from "@playwright/test";
 import { Client } from "pg";
 import { randomUUID } from "node:crypto";
+import { LocalConnections } from "./http2-client";
 
 // Only the disposable cluster created by run.mjs. No configurable target.
 test("500 synthetic dashboards with active streams", async () => {
@@ -11,6 +12,8 @@ test("500 synthetic dashboards with active streams", async () => {
   expect(process.env.AUTH_GOOGLE_ID).toBe("clippulse-test");
   const db = new Client({ connectionString: dbURL.href });
   const stop = new AbortController();
+  const connections = process.env.CLIPPULSE_HTTP2 === "1" ? new LocalConnections() : null;
+  console.log("Transport", connections ? "HTTP/2 loopback" : "HTTP/1.1");
   const users = Array.from({ length: 500 }, (_, n) => ({
     n, id: randomUUID(), token: randomUUID(), role: n % 5 ? "clipper" : "creator",
     campaign: "Capacity " + Math.floor(n / 5),
@@ -58,6 +61,13 @@ test("500 synthetic dashboards with active streams", async () => {
     `);
     const headers = (token: string) => ({ cookie: "authjs.session-token=" + token });
     type User = typeof users[number];
+    function request(user: User, path: string, signal = AbortSignal.timeout(30000)) {
+      const base = origin(user.n);
+      const auth = headers(path === "/sign-in" ? "" : user.token);
+      return connections
+        ? connections.get(user.n, base, path, auth.cookie, signal)
+        : fetch(base + path, { headers: auth, signal, redirect: "manual" });
+    }
     function correctClips(user: User, body: string) {
       const clips = new Set(body.match(/shorts\/[0-9]{11}/g));
       const owners = user.role === "creator" ? [1, 2, 3, 4].map(i => user.n + i) : [user.n];
@@ -98,20 +108,48 @@ test("500 synthetic dashboards with active streams", async () => {
         throw new Error("Wrong stream owner, state or submission count");
       }
     }
-    const opened = Date.now();
-    for (let i = 0; i < users.length; i += 25) {
-      await Promise.all(users.slice(i, i+25).map(async user => {
-        const res = await fetch(origin(user.n) + "/api/dashboard/events", {
-          signal: stop.signal, headers: headers(user.token), redirect: "error",
-        });
+    async function setup(action: (user: User) => Promise<void>) {
+      for (let i = 0; i < users.length; i += 25) {
+        await Promise.all(users.slice(i, i+25).map(action));
+      }
+    }
+    async function openStreams() {
+      const opened = Date.now();
+      await setup(async user => {
+        const res = await request(user, "/api/dashboard/events", stop.signal);
         if (res.status !== 200 || !res.body) throw new Error("Stream HTTP " + res.status);
         readers.set(user, { reader: res.body.pipeThrough(new TextDecoderStream()).getReader(), buffer: "" });
         await signal(user);
-      }));
+      });
+      console.log("Streams ready", readers.size, Date.now() - opened, "ms");
     }
-    console.log("Streams ready", readers.size, Date.now() - opened, "ms");
+    const firstVisit = process.env.CLIPPULSE_SIGN_IN_FIRST === "1";
+    if (firstVisit) {
+      const signInTimes: number[] = [];
+      await setup(async user => {
+        const start = Date.now();
+        const login = await request(user, "/sign-in");
+        if (login.status !== 200 || !(await login.text()).includes("Continue with Google")) {
+          throw new Error("Sign-in page unavailable");
+        }
+        signInTimes.push(Date.now() - start);
+      });
+      stats("sign-in page ms (batches of 25)", signInTimes);
+      // Model newly issued database sessions. The existing stream-first
+      // workload renews the short fixture sessions while opening streams.
+      await db.query(`UPDATE "Session" SET expires=(now() AT TIME ZONE 'UTC')+interval '30 days'
+        WHERE "sessionToken" IN (SELECT token FROM fixtures)`);
+    } else {
+      await openStreams();
+    }
     const landing = process.env.CLIPPULSE_LANDING === "1";
     console.log("Dashboard entry", landing ? "home" : "role URLs");
+    async function dbConnections() {
+      const { rows } = await db.query(`SELECT count(*)::int AS clients FROM pg_stat_activity
+        WHERE datname = current_database() AND backend_type = 'client backend' AND pid <> pg_backend_pid()`);
+      return rows[0].clients as number;
+    }
+    const before = await dbConnections();
     for (const phase of ["initial", "paused", "resumed"]) {
       if (phase !== "initial") {
         const start = Date.now();
@@ -129,9 +167,7 @@ test("500 synthetic dashboards with active streams", async () => {
       let totalBytes = 0;
       const results = await Promise.allSettled(users.map(async user => {
         const start = Date.now();
-        const res = await fetch(origin(user.n) + (landing ? "/" : "/" + user.role), {
-          headers: headers(user.token), signal: AbortSignal.timeout(30000), redirect: "error",
-        });
+        const res = await request(user, landing ? "/" : "/" + user.role);
         const headersAt = Date.now();
         const html = await res.text();
         const received = Number(res.headers.get("x-test-received"));
@@ -168,20 +204,21 @@ test("500 synthetic dashboards with active streams", async () => {
       }
       console.log("Total HTML bytes", totalBytes);
       console.log("Wave duration ms", Date.now() - wave, "errors", results.length - times.length);
+      if (phase === "initial") console.log("Database connections before/after", before, await dbConnections());
       expect.soft(times.length).toBe(500);
+      if (firstVisit && phase === "initial") await openStreams();
     }
     for (const user of users.slice(0, 2)) {
       await db.query('DELETE FROM "Session" WHERE "sessionToken"=$1', [user.token]);
       await db.query("SELECT pg_notify('clippulse_dashboard', $1)", [user.id]);
       await signal(user, false, true);
-      const signedOut = await fetch(origin(user.n) + (landing ? "/" : "/" + user.role), {
-        headers: headers(user.token), redirect: "manual",
-      });
+      const signedOut = await request(user, landing ? "/" : "/" + user.role);
       expect(signedOut.status).toBe(307);
       expect(signedOut.headers.get("location")).toBe("/sign-in");
     }
   } finally {
     stop.abort();
+    connections?.close();
     await db.end();
   }
 });

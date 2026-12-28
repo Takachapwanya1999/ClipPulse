@@ -12,7 +12,8 @@ export async function GET(request: Request) {
   if (!userId || !session.user.onboardingComplete) {
     return new Response(null, { status: 401, headers: { "Cache-Control": "no-store" } });
   }
-  const role = session.user.role;
+  const initialUser = session.user;
+  const role = initialUser.role;
   // PostgreSQL notifications run on a shared connection. Bind auth() to
   // this request, never the request that first opened the listener.
   const currentUser = AsyncLocalStorage.bind(async () => (await auth())?.user);
@@ -38,14 +39,17 @@ export async function GET(request: Request) {
       const expiry = setTimeout(close, 90000 + Math.floor(Math.random() * 15000));
       let busy = false;
       let dirty = false;
-      async function refresh() {
+      async function refresh(firstUser?: typeof initialUser) {
         dirty = true;
         if (busy || closed) return;
         busy = true;
         try {
           while (dirty && !closed) {
             dirty = false;
-            const user = await currentUser();
+            // Only the synchronous subscription can reuse the GET check.
+            // Every delayed snapshot and notification rechecks the session.
+            const user = firstUser ?? await currentUser();
+            firstUser = undefined;
             if (!user || user.id !== userId || user.role !== role || !user.onboardingComplete) {
               send("data: refresh\n\n");
               close();
@@ -65,7 +69,7 @@ export async function GET(request: Request) {
           busy = false;
         }
       }
-      const unsubscribe = subscribe({ userId, refresh, close });
+      const { unsubscribe, ready } = subscribe({ userId, refresh, close });
       cleanup = () => {
         closed = true;
         clearInterval(heartbeat);
@@ -75,6 +79,7 @@ export async function GET(request: Request) {
       };
       request.signal.addEventListener("abort", close, { once: true });
       if (request.signal.aborted) close();
+      else if (ready) void refresh(initialUser);
     },
     cancel() {
       cleanup();

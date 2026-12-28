@@ -81,6 +81,10 @@ The browser test checks that submissions, earnings changes, budget exhaustion an
 
 ## Operations
 
+The capacity runner defaults to HTTP/1.1 with 500 live streams open before the page burst. For the separate first-visit scenario, also set `CLIPPULSE_HTTP2=1` and `CLIPPULSE_SIGN_IN_FIRST=1`. Each simulated user gets a separate, unencrypted loopback HTTP/2 connection. Users visit the sign-in page in batches of 25 and receive synthetic database sessions. The runner then requests all 500 dashboards concurrently on those connections before opening the event streams. No dashboard is prefetched. The sign-in page, Google authentication, TLS, internet latency and client rendering are excluded from the dashboard response times.
+
+Use `CLIPPULSE_HTTP2=1` alone to measure HTTP/2 with existing live streams. This comparison uses a local Next.js HTTP/2 adapter instead of `next start`, so report the scenarios separately. Neither HTTP/2 test changes the deployment's web server or contacts a hosted database. Unset these flags after testing.
+
 After authentication, `/` renders the signed-in user's dashboard directly. The explicit `/creator` and `/clipper` routes still redirect accounts with the other role. To benchmark first visits to `/`, set `CLIPPULSE_LANDING=1` for a separate capacity run. Leave it unset for the direct dashboard benchmark. The test server marks when Node receives each request. Dispatch, time to response headers and body transfer are reported separately. Their percentiles cannot be added. Use the full dashboard response percentile to assess the latency goal.
 
 GitHub Actions runs `.github/workflows/uptime.yml` twice an hour and supports manual runs. It checks production readiness and the sign-in page, retrying twice before failing. Verify failed-run notifications in GitHub. The probe does not complete an OAuth login. Readiness checks are shared for 15 seconds per instance and return only a status. On failure, check Vercel logs and Neon availability before rolling back a release.

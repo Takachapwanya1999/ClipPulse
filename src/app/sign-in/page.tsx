@@ -1,6 +1,7 @@
 import { redirect } from "next/navigation";
 import { auth } from "@/auth";
 import { signInWithGoogle } from "@/app/auth-actions";
+import { prepareSignInConnection } from "@/lib/sign-in-connection";
 
 export default async function SignInPage({ searchParams }: { searchParams: Promise<{ error?: string }> }) {
   const session = await auth();
@@ -9,6 +10,7 @@ export default async function SignInPage({ searchParams }: { searchParams: Promi
   }
 
   const { error } = await searchParams;
+  if (!error) prepareSignInConnection();
   return (
     <main className="auth-shell">
       <section className="auth-card">

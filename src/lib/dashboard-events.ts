@@ -46,11 +46,12 @@ export function subscribe(subscriber: Subscriber) {
       keepAlive: true,
     });
     void listen(listener);
-  } else if (ready) {
-    subscriber.refresh();
   }
-  return () => {
+  const unsubscribe = () => {
     subscribers.delete(subscriber);
     if (!subscribers.size && listener) disconnect(listener);
   };
+  // The route can take the initial snapshot immediately if LISTEN was
+  // already active. Otherwise listen() schedules it after the handshake.
+  return { unsubscribe, ready };
 }

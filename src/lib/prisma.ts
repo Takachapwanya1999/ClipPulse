@@ -12,19 +12,28 @@ declare global {
   var clipPulsePool: Pool | undefined;
 }
 
-export const pool = globalThis.clipPulsePool ?? new Pool({
-  connectionString: databaseUrl, connectionTimeoutMillis: 10000,
-});
-if (process.env.NODE_ENV !== "production") globalThis.clipPulsePool = pool;
-const adapter = new PrismaPg(pool);
+// A warm Node process may load separate bundles for auth, pages and streams.
+// Reuse its connections across those bundles, never session or account data.
+function createPool() {
+  const pool = new Pool({
+    connectionString: databaseUrl,
+    // Each instance also maintains a dedicated LISTEN connection.
+    // Bound concurrent handshakes when several instances start together.
+    max: 4,
+    connectionTimeoutMillis: 10000,
+    idleTimeoutMillis: 30000,
+    keepAlive: true,
+  });
+  // An idle socket can be closed by the upstream pooler. pg removes it.
+  pool.on("error", () => console.warn("clippulse.database.idle_connection_closed"));
+  return pool;
+}
+
+export const pool = globalThis.clipPulsePool ??= createPool();
 
 export const prisma =
-  globalThis.prisma ??
+  globalThis.prisma ??=
   new PrismaClient({
-    adapter,
+    adapter: new PrismaPg(pool),
     log: process.env.NODE_ENV === "development" ? ["warn", "error"] : ["error"],
   });
-
-if (process.env.NODE_ENV !== "production") {
-  globalThis.prisma = prisma;
-}
