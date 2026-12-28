@@ -81,6 +81,7 @@ export function CreatorView({ name, error, initial, userId }: Props) {
           <div className="empty-state">Create a draft above to start your first campaign.</div>
         ) : (
           <div className="grid">
+            <form id="reject-clip" action={rejectSubmission} hidden />
             {campaigns.map((campaign) => (
               <article className="card campaign-card" key={campaign.id}>
                 <div>
@@ -124,24 +125,16 @@ export function CreatorView({ name, error, initial, userId }: Props) {
                     </>
                   ) : null}
                   {campaign.status === "ACTIVE" || campaign.status === "PAUSED" ? (
-                    <>
-                      <form action={changeCampaignStatus}>
-                        <input type="hidden" name="campaignId" value={campaign.id} />
-                        <input
-                          type="hidden"
-                          name="status"
-                          value={campaign.status === "ACTIVE" ? "PAUSED" : "ACTIVE"}
-                        />
-                        <button className="button button-secondary" type="submit">
-                          {campaign.status === "ACTIVE" ? "Pause" : "Resume"}
-                        </button>
-                      </form>
-                      <form action={changeCampaignStatus}>
-                        <input type="hidden" name="campaignId" value={campaign.id} />
-                        <input type="hidden" name="status" value="COMPLETED" />
-                        <button className="button button-quiet" type="submit">Complete</button>
-                      </form>
-                    </>
+                    <form action={changeCampaignStatus} className="actions">
+                      <input type="hidden" name="campaignId" value={campaign.id} />
+                      <button className="button button-secondary" type="submit" name="status"
+                        value={campaign.status === "ACTIVE" ? "PAUSED" : "ACTIVE"}>
+                        {campaign.status === "ACTIVE" ? "Pause" : "Resume"}
+                      </button>
+                      <button className="button button-quiet" type="submit" name="status" value="COMPLETED">
+                        Complete
+                      </button>
+                    </form>
                   ) : null}
                 </div>
 
@@ -192,7 +185,7 @@ export function CreatorView({ name, error, initial, userId }: Props) {
                   ) : (
                     <div className="stack">
                       {campaign.submissions.map((submission) => (
-                        <div className="card" key={submission.id}>
+                        <div className="card submission-card" key={submission.id}>
                           <div className="card-heading">
                             <strong>{submission.clipperName}</strong>
                             <span className={`status status-${submission.status.toLowerCase()}`}>
@@ -210,10 +203,9 @@ export function CreatorView({ name, error, initial, userId }: Props) {
                           {submission.status === "PENDING" || submission.status === "APPROVED" ? (
                             <form action={recordVerifiedViews} className="inline-form section">
                               <input type="hidden" name="submissionId" value={submission.id} />
-                              <div className="field">
-                                <label htmlFor={`views-${submission.id}`}>Verified views</label>
+                              <label className="field">
+                                Verified views
                                 <input
-                                  id={`views-${submission.id}`}
                                   name="verifiedViews"
                                   type="number"
                                   min={submission.verifiedViews}
@@ -222,7 +214,7 @@ export function CreatorView({ name, error, initial, userId }: Props) {
                                   defaultValue={submission.currentViews}
                                   required
                                 />
-                              </div>
+                              </label>
                               <button className="button button-secondary" type="submit">
                                 Save snapshot &amp; approve
                               </button>
@@ -230,10 +222,8 @@ export function CreatorView({ name, error, initial, userId }: Props) {
                           ) : null}
                           <div className="actions section">
                             {submission.status === "PENDING" ? (
-                              <form action={rejectSubmission}>
-                                <input type="hidden" name="submissionId" value={submission.id} />
-                                <button className="button button-danger" type="submit">Reject</button>
-                              </form>
+                              <button className="button button-danger" type="submit" form="reject-clip"
+                                name="submissionId" value={submission.id}>Reject</button>
                             ) : null}
                             {submission.status === "APPROVED" ? (
                               <form action={markSubmissionPaid}>

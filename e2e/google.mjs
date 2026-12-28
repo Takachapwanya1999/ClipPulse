@@ -1,5 +1,16 @@
 // Loaded only in the test server process. Keep the app's Auth.js handlers intact.
+import { subscribe } from "node:diagnostics_channel";
+
 if (process.env.AUTH_GOOGLE_ID !== "clippulse-test") throw new Error("Test credentials required");
+if (process.env.CLIPPULSE_CAPACITY === "500") {
+  // The client and servers run on the same clock. Mark the time Node parsed
+  // the request so connection and listener delays remain visible separately.
+  subscribe("http.server.request.start", ({ request, response }) => {
+    if (request.url === "/" || request.url === "/creator" || request.url === "/clipper") {
+      response.setHeader("X-Test-Received", String(Date.now()));
+    }
+  });
+}
 const original = globalThis.fetch;
 const issuer = "https://accounts.google.com";
 const token = "https://oauth2.googleapis.com/token";

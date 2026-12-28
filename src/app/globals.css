@@ -215,6 +215,17 @@ textarea {
   gap: 16px;
 }
 
+/* Keep the complete server-rendered list accessible without laying out
+   off-screen forms until the browser approaches them. */
+.submission-card {
+  content-visibility: auto;
+  contain-intrinsic-block-size: auto 260px;
+}
+
+.submission-card > button {
+  justify-self: start;
+}
+
 .campaign-meta,
 .submission-meta {
   color: #64736a;

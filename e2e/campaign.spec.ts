@@ -219,7 +219,7 @@ test("isolation, competing approvals, stale and simultaneous payouts, dashboard 
     return tab;
   }
   try {
-    for (const path of ["/creator", "/clipper"]) {
+    for (const path of ["/", "/creator", "/clipper"]) {
       const res = await page.request.get(path);
       expect(new URL(res.url()).pathname).toBe("/sign-in");
       expect(res.headers()["content-security-policy"]).toContain("frame-ancestors 'none'");
@@ -303,6 +303,29 @@ test("isolation, competing approvals, stale and simultaneous payouts, dashboard 
       { status: "PAID", earnedAmount: "4.00", remainingBudget: "1.00", snapshots: 2, payments: 1 },
       { status: "PENDING", earnedAmount: "0.00", remainingBudget: "1.00", snapshots: 0, payments: 0 },
     ]);
+    // Shared forms must submit only the ID of the button that was clicked.
+    for (const id of ["45680", "45681"]) {
+      await worker.selectOption("#campaignId", { index: 1 });
+      await worker.fill("#rawUrl", "https://www.tiktok.com/@one/video/" + id);
+      await worker.getByText("Submit clip", { exact: true }).click();
+      await expect(worker.locator(`a[href$="/${id}"]`)).toBeVisible();
+    }
+    const selected = (tab: Page, id: string) =>
+      tab.locator(".submission-card").filter({ has: tab.locator(`a[href$="/${id}"]`) });
+    await selected(worker, "45680").getByRole("button", { name: "Remove pending submission" }).click();
+    await expect(selected(worker, "45680")).toHaveCount(0);
+    await selected(page, "45681").getByRole("button", { name: "Reject" }).click();
+    await expect(selected(worker, "45681")).toContainText("REJECTED");
+    await expect(worker.getByText("PENDING", { exact: true })).toHaveCount(1);
+    await expect(worker.getByText("PAID", { exact: true })).toHaveCount(1);
+    for (const [tab, role] of [[page, "CREATOR"], [worker, "CLIPPER"]] as const) {
+      const first = await tab.goto("/");
+      expect(first?.status()).toBe(200);
+      expect(first?.request().redirectedFrom()).toBeNull();
+      await expect(tab.getByText(role + " WORKSPACE")).toBeVisible();
+      await expect(tab.getByText("PAID", { exact: true })).toHaveCount(1);
+      await expect(tab.getByText(code, { exact: true })).toHaveCount(role === "CREATOR" ? 1 : 0);
+    }
     const observers = await Promise.all(Array.from({ length: 12 }, async (_, i) => {
       const role = i % 2 ? "creator" : "clipper";
       // Independent browser connection pools prevent the per-origin HTTP/1
@@ -321,6 +344,11 @@ test("isolation, competing approvals, stale and simultaneous payouts, dashboard 
       await Promise.all(observers.map((observer, i) => i % 2
         ? expect(observer.getByText("PAUSED", { exact: true })).toBeVisible({ timeout: 8000 })
         : expect(observer.getByText(/There are no active campaigns/)).toBeVisible({ timeout: 8000 })));
+      await page.getByText("Resume", { exact: true }).click();
+      await expect(worker.locator("#campaignId")).toHaveCount(1);
+      await page.getByText("Complete", { exact: true }).click();
+      await expect(page.getByText("COMPLETED", { exact: true })).toBeVisible();
+      await expect(worker.locator("#campaignId")).toHaveCount(0);
     } finally {
       await Promise.all(observers.map(tab => tab.close()));
     }

@@ -1,13 +1,5 @@
-import { redirect } from "next/navigation";
-import { auth } from "@/auth";
+import { Dashboard } from "@/components/dashboard";
 
-export default async function HomePage() {
-  const session = await auth();
-  if (!session?.user) {
-    redirect("/sign-in");
-  }
-  if (!session.user.onboardingComplete) {
-    redirect("/onboarding");
-  }
-  redirect(session.user.role === "CREATOR" ? "/creator" : "/clipper");
+export default function Page({ searchParams }: { searchParams: Promise<{ error?: string }> }) {
+  return <Dashboard searchParams={searchParams} />;
 }

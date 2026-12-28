@@ -8,6 +8,11 @@ export function useDashboard<T>(userId: string, role: "CLIPPER" | "CREATOR", ini
   const [update, setUpdate] = useState<{ base: T; data: T }>();
   const receive = useEffectEvent((message: string) => {
     if (message !== "refresh") {
+      // Connecting always triggers a catch-up event. Avoid rendering the
+      // whole list again when it matches the server-rendered dashboard.
+      if (update?.base !== initial && message === JSON.stringify({ userId, role, data: initial })) {
+        return;
+      }
       const snapshot = JSON.parse(message);
       if (snapshot.userId === userId && snapshot.role === role) {
         setUpdate({ base: initial, data: snapshot.data });

@@ -96,6 +96,7 @@ export async function createCampaign(formData: FormData): Promise<void> {
     },
   });
   revalidatePath("/creator");
+  revalidatePath("/");
 }
 
 export async function updateCampaign(formData: FormData): Promise<void> {
@@ -133,6 +134,7 @@ export async function updateCampaign(formData: FormData): Promise<void> {
     fail("/creator", "Only draft campaigns without submissions can be edited.");
   }
   revalidatePath("/creator");
+  revalidatePath("/");
 }
 
 export async function deleteCampaign(formData: FormData): Promise<void> {
@@ -149,6 +151,7 @@ export async function deleteCampaign(formData: FormData): Promise<void> {
     fail("/creator", "Only draft campaigns without submissions can be deleted.");
   }
   revalidatePath("/creator");
+  revalidatePath("/");
 }
 
 export async function changeCampaignStatus(formData: FormData): Promise<void> {
@@ -186,6 +189,7 @@ export async function changeCampaignStatus(formData: FormData): Promise<void> {
   if (!result.count) fail("/creator", "Campaign status changed. Refresh and try again.");
   revalidatePath("/creator");
   revalidatePath("/clipper");
+  revalidatePath("/");
 }
 
 export async function submitClip(formData: FormData): Promise<void> {
@@ -234,6 +238,7 @@ export async function submitClip(formData: FormData): Promise<void> {
   }
   revalidatePath("/clipper");
   revalidatePath("/creator");
+  revalidatePath("/");
 }
 
 export async function joinCampaign(formData: FormData): Promise<void> {
@@ -259,6 +264,7 @@ export async function joinCampaign(formData: FormData): Promise<void> {
   }
   revalidatePath("/clipper");
   revalidatePath("/creator");
+  revalidatePath("/");
 }
 
 export async function deleteSubmission(formData: FormData): Promise<void> {
@@ -276,6 +282,7 @@ export async function deleteSubmission(formData: FormData): Promise<void> {
   }
   revalidatePath("/clipper");
   revalidatePath("/creator");
+  revalidatePath("/");
 }
 
 export async function recordVerifiedViews(formData: FormData): Promise<void> {
@@ -360,6 +367,7 @@ export async function recordVerifiedViews(formData: FormData): Promise<void> {
   });
   revalidatePath("/creator");
   revalidatePath("/clipper");
+  revalidatePath("/");
 }
 
 export async function rejectSubmission(formData: FormData): Promise<void> {
@@ -382,6 +390,7 @@ export async function rejectSubmission(formData: FormData): Promise<void> {
   }
   revalidatePath("/creator");
   revalidatePath("/clipper");
+  revalidatePath("/");
 }
 
 export async function markSubmissionPaid(formData: FormData): Promise<void> {
@@ -412,4 +421,5 @@ export async function markSubmissionPaid(formData: FormData): Promise<void> {
   }
   revalidatePath("/creator");
   revalidatePath("/clipper");
+  revalidatePath("/");
 }

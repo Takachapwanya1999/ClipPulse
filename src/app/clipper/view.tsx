@@ -104,8 +104,9 @@ export function ClipperView({ name, error, initial, userId }: Props) {
           <div className="empty-state">Your submitted clips and review history will appear here.</div>
         ) : (
           <div className="grid">
+            <form id="remove-clip" action={deleteSubmission} hidden />
             {submissions.map((submission) => (
-              <article className="card campaign-card" key={submission.id}>
+              <article className="card campaign-card submission-card" key={submission.id}>
                 <div className="card-heading">
                   <div>
                     <h3>{submission.campaign.title}</h3>
@@ -141,10 +142,8 @@ export function ClipperView({ name, error, initial, userId }: Props) {
                   </details>
                 ) : null}
                 {submission.status === "PENDING" ? (
-                  <form action={deleteSubmission}>
-                    <input type="hidden" name="submissionId" value={submission.id} />
-                    <button className="button button-danger" type="submit">Remove pending submission</button>
-                  </form>
+                  <button className="button button-danger" type="submit" form="remove-clip"
+                    name="submissionId" value={submission.id}>Remove pending submission</button>
                 ) : null}
               </article>
             ))}

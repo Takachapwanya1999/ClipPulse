@@ -110,6 +110,8 @@ test("500 synthetic dashboards with active streams", async () => {
       }));
     }
     console.log("Streams ready", readers.size, Date.now() - opened, "ms");
+    const landing = process.env.CLIPPULSE_LANDING === "1";
+    console.log("Dashboard entry", landing ? "home" : "role URLs");
     for (const phase of ["initial", "paused", "resumed"]) {
       if (phase !== "initial") {
         const start = Date.now();
@@ -121,12 +123,24 @@ test("500 synthetic dashboards with active streams", async () => {
         })));
       }
       const wave = Date.now();
+      const arrival: number[] = [];
+      const toHeaders: number[] = [];
+      const toBody: number[] = [];
+      let totalBytes = 0;
       const results = await Promise.allSettled(users.map(async user => {
         const start = Date.now();
-        const res = await fetch(origin(user.n) + "/" + user.role, {
+        const res = await fetch(origin(user.n) + (landing ? "/" : "/" + user.role), {
           headers: headers(user.token), signal: AbortSignal.timeout(30000), redirect: "error",
         });
+        const headersAt = Date.now();
         const html = await res.text();
+        const received = Number(res.headers.get("x-test-received"));
+        if (received) {
+          arrival.push(received - start);
+          toHeaders.push(headersAt - received);
+          toBody.push(Date.now() - headersAt);
+        }
+        totalBytes += Buffer.byteLength(html);
         const expected = user.role === "creator"
           ? (phase === "paused" ? "PAUSED" : "ACTIVE")
           : (phase === "paused" ? "There are no active campaigns" : "Campaign brief");
@@ -147,6 +161,12 @@ test("500 synthetic dashboards with active streams", async () => {
       }
       if (errors.size) console.log("Request failures", Object.fromEntries(errors));
       stats(phase + " dashboard ms", times);
+      if (arrival.length === users.length) {
+        stats(phase + " dispatch to Node ms", arrival);
+        stats(phase + " Node to response headers ms", toHeaders);
+        stats(phase + " headers to complete HTML ms", toBody);
+      }
+      console.log("Total HTML bytes", totalBytes);
       console.log("Wave duration ms", Date.now() - wave, "errors", results.length - times.length);
       expect.soft(times.length).toBe(500);
     }
@@ -154,7 +174,7 @@ test("500 synthetic dashboards with active streams", async () => {
       await db.query('DELETE FROM "Session" WHERE "sessionToken"=$1', [user.token]);
       await db.query("SELECT pg_notify('clippulse_dashboard', $1)", [user.id]);
       await signal(user, false, true);
-      const signedOut = await fetch(origin(user.n) + "/" + user.role, {
+      const signedOut = await fetch(origin(user.n) + (landing ? "/" : "/" + user.role), {
         headers: headers(user.token), redirect: "manual",
       });
       expect(signedOut.status).toBe(307);
