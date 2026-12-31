@@ -19,9 +19,9 @@ export default async function OnboardingPage({
   return (
     <main className="auth-shell">
       <section className="auth-card">
-        <p className="eyebrow">ONE LAST THING</p>
+        <p className="brand">ClipPulse</p>
         <h1>How will you use ClipPulse?</h1>
-        <p className="muted">Choose the workspace that matches your role.</p>
+        <p className="muted">Choose carefully. Your role is locked once you continue.</p>
         {error ? <p className="notice notice-error">{error}</p> : null}
         <form action={completeOnboarding} className="stack">
           <label className="choice">
@@ -35,7 +35,7 @@ export default async function OnboardingPage({
             <input type="radio" name="role" value="CLIPPER" required />
             <span>
               <strong>Clipper</strong>
-              <small>Find campaigns, submit published clips, and track earnings.</small>
+              <small>Join by invite code, submit published clips, and track earnings.</small>
             </span>
           </label>
           <button className="button button-primary" type="submit">Continue</button>

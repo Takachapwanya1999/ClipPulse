@@ -39,6 +39,23 @@ async function login(page: Page, identity: string) {
   await page.getByText("Continue with Google").click();
 }
 
+test("clip previews and guide work across phone and desktop layouts", async ({ page }, info) => {
+  await page.goto("/sign-in");
+  await page.evaluate(() => document.fonts.ready);
+  for (const width of [1366, 820, 375]) {
+    await page.setViewportSize({ width, height: 840 });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+    await page.screenshot({ path: info.outputPath(`landing-${width}.png`), fullPage: true });
+    await page.getByRole("button", { name: "Podcast preview" }).click();
+    await expect(page.getByRole("button", { name: "Podcast preview" })).toHaveAttribute("aria-pressed", "true");
+    await page.getByRole("button", { name: "How it works" }).click();
+    await expect(page.getByRole("dialog")).toBeVisible();
+    await page.getByText("Got it").click();
+    await expect(page.getByRole("dialog")).toBeHidden();
+    await page.getByRole("button", { name: "Skateboarding preview" }).click();
+  }
+});
+
 test("unverified Google email cannot sign in", async ({ page }) => {
   const health = await page.request.get("/api/health");
   expect(health.status()).toBe(200);
@@ -68,6 +85,11 @@ test("private campaign from onboarding through recorded payment", async ({ page,
     await user.locator(`[value="${role.toUpperCase()}"]`).check();
     await user.getByText("Continue", { exact: true }).click();
     await expect(user).toHaveURL(new RegExp("/" + role + "$"));
+    await user.setViewportSize({ width: 375, height: 812 });
+    await user.evaluate(() => document.fonts.ready);
+    expect(await user.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
+    await user.screenshot({ path: test.info().outputPath(role + ".png"), fullPage: true });
+    await user.setViewportSize({ width: 1280, height: 800 });
   }
   await clipper.goto("/creator");
   await expect(clipper).toHaveURL(/clipper$/);

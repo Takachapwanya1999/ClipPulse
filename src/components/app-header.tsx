@@ -10,7 +10,7 @@ export function AppHeader({
 }) {
   return (
     <header className="topbar">
-      <Link className="brand" href="/" prefetch={false}>CLIPPULSE</Link>
+      <Link className="brand" href="/" prefetch={false}>ClipPulse</Link>
       <nav>
         <span className="muted">{name || "Account"} · {role.toLowerCase()}</span>
         <form action={signOutUser}>
