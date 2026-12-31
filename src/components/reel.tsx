@@ -9,6 +9,7 @@ export function Guide() {
     <dialog ref={dialog} aria-labelledby="guide-title" className="auth-card">
       <p className="eyebrow">ClipPulse guide</p>
       <h2 id="guide-title">From source to short</h2>
+      <p className="muted">Each participant needs a beta invitation. Campaign codes work after you sign in.</p>
       <ol className="stack">
         <li><b>01 · Start a campaign</b>Creators add a source link, guidelines, a budget and a rate per 1,000 verified views.</li>
         <li><b>02 · Share the invite code</b>Activate the campaign and send its code to the clippers you want to work with.</li>

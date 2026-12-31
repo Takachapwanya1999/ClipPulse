@@ -26,7 +26,7 @@ globalThis.fetch = async (input, init) => {
   if (url === token) {
     const body = new URLSearchParams(init.body);
     const sub = body.get("code");
-    if (!body.get("code_verifier") || !["creator", "clipper", "unverified", "owner", "worker", "other"].includes(sub)) {
+    if (!body.get("code_verifier") || !["creator", "clipper", "unverified", "owner", "worker", "other", "visitor", "returning"].includes(sub)) {
       return Response.json({ error: "invalid_grant" }, { status: 400 });
     }
     const iat = Math.floor(Date.now() / 1000);

@@ -20,14 +20,16 @@ export default async function SignInPage({ searchParams }: { searchParams: Promi
       </header>
       <div className="hero">
       <section className="pitch">
-        <p className="eyebrow">For creators &amp; clippers</p>
+        <p className="eyebrow">Private beta · Invite only</p>
         <h1>More clips.<br/><em>More reach.</em></h1>
         <p className="muted">
           Launch a clipping campaign or turn long videos into short clips. Track submissions, verified views and earnings in one place.
         </p>
         {error && (
           <p className="notice notice-error" role="alert">
-            Sign-in failed. Try again with a verified Google account.
+            {error === "InviteRequired"
+              ? "This Google account hasn’t been invited. Try your invited account or request access below."
+              : "Sign-in failed. Try again with a verified Google account."}
           </p>
         )}
         <form action={signInWithGoogle}>
@@ -41,7 +43,11 @@ export default async function SignInPage({ searchParams }: { searchParams: Promi
             Continue with Google
           </button>
         </form>
-        <p className="fine-print">New here? Choose your role after signing in.</p>
+        <p className="fine-print">Sign in with your invited Google account.</p>
+        <a className="beta-request" href="https://www.linkedin.com/in/takafakare-chapwanya-098433263/"
+          target="_blank" rel="noopener noreferrer">
+          Request access on LinkedIn <span aria-hidden="true">↗</span>
+        </a>
       </section>
       <Reel />
       </div>

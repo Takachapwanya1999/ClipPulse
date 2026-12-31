@@ -28,6 +28,7 @@ try {
     AUTH_URL: "http://localhost:3219",
     AUTH_SECRET: secret(),
     AUTH_GOOGLE_ID: "clippulse-test",
+    BETA_INVITED_EMAILS: " Creator@Example.test ,clipper@example.test,owner@example.test,worker@example.test,other@example.test,unverified@example.test",
     AUTH_GOOGLE_SECRET: secret(),
   });
   run("prisma/build/index.js", "migrate", "deploy");

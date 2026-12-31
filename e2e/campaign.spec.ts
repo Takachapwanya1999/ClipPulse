@@ -56,6 +56,36 @@ test("clip previews and guide work across phone and desktop layouts", async ({ p
   }
 });
 
+test("beta denies a new Google identity before signup but admits a linked account", async ({ page, browser }) => {
+  const url = new URL(process.env.DATABASE_URL!);
+  expect(url.host).toBe("127.0.0.1:55437");
+  const db = new Client({ connectionString: url.href });
+  await db.connect();
+  const returning = await browser.newPage();
+  try {
+    await login(page, "visitor");
+    await expect(page).toHaveURL(/error=InviteRequired/);
+    await expect(page.getByRole("alert")).toContainText("hasn’t been invited");
+    await expect(page.getByRole("link", { name: "Request access on LinkedIn" })).toHaveAttribute(
+      "href", "https://www.linkedin.com/in/takafakare-chapwanya-098433263/");
+    expect(await (await page.request.get("/api/auth/session")).json()).toBeNull();
+    expect((await db.query(`SELECT id FROM "User" WHERE email='visitor@example.test'`)).rowCount).toBe(0);
+    expect((await db.query(`SELECT id FROM "Account" WHERE "providerAccountId"='visitor'`)).rowCount).toBe(0);
+    await page.goto("/onboarding");
+    await expect(page).toHaveURL(/sign-in/);
+    await db.query(`WITH existing AS (
+      INSERT INTO "User" (id,email,"updatedAt","onboardingComplete")
+      VALUES (gen_random_uuid(),'returning@example.test',NOW(),true) RETURNING id
+    ) INSERT INTO "Account" (id,"userId",type,provider,"providerAccountId")
+      SELECT 'returning',id,'oidc','google','returning' FROM existing`);
+    await login(returning, "returning");
+    await expect(returning.getByText("CLIPPER WORKSPACE")).toBeVisible();
+  } finally {
+    await returning.close();
+    await db.end();
+  }
+});
+
 test("unverified Google email cannot sign in", async ({ page }) => {
   const health = await page.request.get("/api/health");
   expect(health.status()).toBe(200);

@@ -50,8 +50,24 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
     error: "/sign-in",
   },
   callbacks: {
-    signIn({ profile }) {
-      return profile?.email_verified === true && !!profile.email;
+    async signIn({ account, profile }) {
+      if (account?.provider !== "google" || !account.providerAccountId ||
+          profile?.email_verified !== true || !profile.email?.trim()) return false;
+
+      // Auth.js runs this before creating a user or issuing a session.
+      // A linked provider identity stays valid after its invitation is removed.
+      const { provider, providerAccountId } = account;
+      const linked = await prisma.account.findUnique({
+        where: { provider_providerAccountId: { provider, providerAccountId } },
+        select: { id: true },
+      });
+      if (linked) return true;
+
+      const email = profile.email.trim().toLowerCase();
+      const invited = (process.env.BETA_INVITED_EMAILS ?? "")
+        .split(/[,\n]/)
+        .some(entry => entry.trim().toLowerCase() === email);
+      return invited || "/sign-in?error=InviteRequired";
     },
     session({ session, user }) {
       if (session.user) {

@@ -2,6 +2,16 @@
 
 ClipPulse tracks private clipping campaigns, published submissions, manual view-verification snapshots, and CPM earnings.
 
+## Private beta access
+
+New Google accounts need an invitation. An empty or missing `BETA_INVITED_EMAILS` blocks all new registrations. Already linked Google accounts keep access. Campaign codes only grant campaign membership after sign-in.
+
+1. Ask each person privately for the exact Google email they will use.
+2. In the ClipPulse Vercel project, set `BETA_INVITED_EMAILS` for **Production** to the full comma-separated list of pending invitations. Keep addresses out of Git and public posts. For local development use an ignored .env file.
+3. Redeploy the release containing the invite check for changes to take effect. Share the sign-in link privately. Each invitee can choose either role at onboarding.
+
+Matching ignores case and surrounding whitespace. There are no domain wildcards. Removing an unused address and redeploying cancels that invitation. Removing it after signup does not revoke the account.
+
 ## Project layout
 
 ```text
