@@ -12,14 +12,15 @@ import {
   updateCampaign,
 } from "@/app/actions";
 import { AppHeader } from "@/components/app-header";
+import { YoutubeReview } from "@/components/youtube-review";
 
 function money(amount: string) {
   return `$${amount}`;
 }
 
-type Props = { initial: CreatorCampaign[]; userId: string; name: string | null; error?: string };
+type Props = { youtube: boolean; initial: CreatorCampaign[]; userId: string; name: string | null; error?: string };
 
-export function CreatorView({ name, error, initial, userId }: Props) {
+export function CreatorView({ youtube, name, error, initial, userId }: Props) {
   const campaigns = useDashboard(userId, "CREATOR", initial);
   const submissionCount = campaigns.reduce((total, campaign) => total + campaign.submissions.length, 0);
 
@@ -201,6 +202,8 @@ export function CreatorView({ name, error, initial, userId }: Props) {
                             Open submitted clip
                           </a>
                           {submission.status === "PENDING" || submission.status === "APPROVED" ? (
+                            youtube && submission.platform === "YOUTUBE_SHORTS" ?
+                            <YoutubeReview clip={submission} rate={campaign.cpmRate} /> :
                             <form action={recordVerifiedViews} className="inline-form section">
                               <input type="hidden" name="submissionId" value={submission.id} />
                               <label className="field">

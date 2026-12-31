@@ -16,7 +16,7 @@
     "db:migrate": "prisma migrate dev",
     "db:deploy": "prisma migrate deploy",
     "db:seed": "tsx prisma/seed.ts",
-    "test": "tsx --test src/lib/database-url.test.ts src/lib/batch-read.test.ts src/lib/domain/cpm.test.ts src/lib/domain/submission-url.test.ts",
+    "test": "tsx --test src/lib/database-url.test.ts src/lib/batch-read.test.ts src/lib/domain/youtube.test.ts src/lib/domain/cpm.test.ts src/lib/domain/submission-url.test.ts",
     "test:e2e": "node e2e/run.mjs",
     "check:production": "node scripts/check-production.mjs && prisma migrate status"
   },

@@ -3,6 +3,7 @@ import { auth } from "@/auth";
 import { clipperDashboard, creatorCampaigns } from "@/lib/dashboard-data";
 import { CreatorView } from "@/app/creator/view";
 import { ClipperView } from "@/app/clipper/view";
+import { youtubeStaging } from "@/lib/domain/youtube";
 
 type Props = {
   requestedRole?: "CREATOR" | "CLIPPER";
@@ -21,8 +22,8 @@ export async function Dashboard({ requestedRole, searchParams }: Props) {
   }
   if (role === "CREATOR") {
     const [{ error }, data] = await Promise.all([searchParams, creatorCampaigns(id)]);
-    return <CreatorView userId={id} name={name ?? null} error={error} initial={data} />;
+    return <CreatorView youtube={youtubeStaging()} userId={id} name={name ?? null} error={error} initial={data} />;
   }
   const [{ error }, data] = await Promise.all([searchParams, clipperDashboard(id)]);
-  return <ClipperView userId={id} name={name ?? null} error={error} initial={data} />;
+  return <ClipperView youtube={youtubeStaging()} userId={id} name={name ?? null} error={error} initial={data} />;
 }

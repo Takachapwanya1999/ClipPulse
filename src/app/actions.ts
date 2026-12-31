@@ -9,6 +9,8 @@ import { auth } from "@/auth";
 import { calculateEarningsCents, centsToDecimal, decimalToCents } from "@/lib/domain/cpm";
 import { InvalidSubmissionUrlError, normalizeSubmissionUrl } from "@/lib/domain/submission-url";
 import { prisma } from "@/lib/prisma";
+import { simulatedViews } from "@/lib/domain/youtube-demo";
+import { publicViewCount, youtubeStaging } from "@/lib/domain/youtube";
 
 type DashboardRole = "CREATOR" | "CLIPPER";
 
@@ -226,8 +228,10 @@ export async function submitClip(formData: FormData): Promise<void> {
           fail("/clipper", "This link has already been submitted.");
         }
       }
+      const demo = youtubeStaging() && platform === "YOUTUBE_SHORTS" ? simulatedViews(platformVideoId) : null;
       await tx.submission.create({
-        data: { campaignId: campaignId.data, clipperId, platform, rawUrl: rawUrl.data, normalizedUrl, platformVideoId },
+        data: { campaignId: campaignId.data, clipperId, platform, rawUrl: rawUrl.data, normalizedUrl, platformVideoId,
+          currentViews: demo ?? 0 },
       });
     });
   } catch (error) {
@@ -285,6 +289,20 @@ export async function deleteSubmission(formData: FormData): Promise<void> {
   revalidatePath("/");
 }
 
+export async function checkYoutube(id: string): Promise<string> {
+  const creatorId = await requireRole("CREATOR");
+  if (!youtubeStaging() || !z.string().uuid().safeParse(id).success) return "Check unavailable.";
+  const key = process.env.YOUTUBE_API_KEY;
+  if (!key) return "Live checks disabled. Staging needs a YouTube API key.";
+  const clip = await prisma.submission.findFirst({
+    where: { id, platform: "YOUTUBE_SHORTS", campaign: { creatorId }, status: { in: ["PENDING", "APPROVED"] } },
+    select: { platformVideoId: true },
+  });
+  const count = clip?.platformVideoId && await publicViewCount(clip.platformVideoId, key);
+  return count == null ? "YouTube count unavailable. Check the video or try again."
+    : "YouTube reports " + BigInt(count).toLocaleString("en-US") + " public views. Display only.";
+}
+
 export async function recordVerifiedViews(formData: FormData): Promise<void> {
   const creatorId = await requireRole("CREATOR");
   const submissionId = z.string().uuid().safeParse(formData.get("submissionId"));
@@ -292,7 +310,7 @@ export async function recordVerifiedViews(formData: FormData): Promise<void> {
     .transform(Number)
     .pipe(z.number().int().min(0).max(2_147_483_647))
     .safeParse(formData.get("verifiedViews"));
-  if (!submissionId.success || !views.success) {
+  if (!submissionId.success) {
     fail("/creator", "Enter a valid non-negative view count.");
   }
 
@@ -317,13 +335,20 @@ export async function recordVerifiedViews(formData: FormData): Promise<void> {
       if (!submission) {
         fail("/creator", "This submission is no longer available for review.");
       }
-      if (views.data < submission.verifiedViews) {
+      let count = views.data;
+      if (youtubeStaging() && submission.platform === "YOUTUBE_SHORTS") {
+        const demo = simulatedViews(submission.platformVideoId);
+        if (demo === null) fail("/creator", "Live YouTube counts are for display only.");
+        count = demo;
+      }
+      if (count === undefined) fail("/creator", "Enter a valid non-negative view count.");
+      if (count < submission.verifiedViews) {
         fail("/creator", "Verified views cannot be reduced.");
       }
-      if (submission.status === "APPROVED" && views.data === submission.verifiedViews) return;
+      if (submission.status === "APPROVED" && count === submission.verifiedViews) return;
 
       const earnedCents = calculateEarningsCents(
-        views.data,
+        count,
         submission.campaign.cpmRate.toString(),
       );
       const previousEarnedCents = decimalToCents(submission.earnedAmount.toString());
@@ -347,13 +372,13 @@ export async function recordVerifiedViews(formData: FormData): Promise<void> {
       await tx.submission.update({
         where: { id: submission.id },
         data: {
-          currentViews: views.data,
-          verifiedViews: views.data,
+          currentViews: count,
+          verifiedViews: count,
           earnedAmount: new Prisma.Decimal(centsToDecimal(earnedCents)),
           status: "APPROVED",
           lastCheckedAt: new Date(),
           snapshots: {
-            create: { viewCount: views.data },
+            create: { viewCount: count },
           },
         },
       });

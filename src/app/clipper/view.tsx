@@ -15,9 +15,9 @@ function money(amount: string) {
   return `$${amount}`;
 }
 
-type Props = { initial: ClipperData; userId: string; name: string | null; error?: string };
+type Props = { youtube: boolean; initial: ClipperData; userId: string; name: string | null; error?: string };
 
-export function ClipperView({ name, error, initial, userId }: Props) {
+export function ClipperView({ youtube, name, error, initial, userId }: Props) {
   const { campaigns, submissions } = useDashboard(userId, "CLIPPER", initial);
   const totalEarnedCents = submissions.reduce(
     (total, submission) => total + decimalToCents(submission.earnedAmount),
@@ -79,6 +79,7 @@ export function ClipperView({ name, error, initial, userId }: Props) {
               </div>
               <div className="field field-full">
                 <label htmlFor="rawUrl">Published clip URL</label>
+                {youtube && <p className="fine-print">For simulated earnings use https://youtube.com/shorts/CPdemo01000 (1,000 test views). Change the last five digits for another count. Real YouTube links are display only.</p>}
                 <input
                   id="rawUrl"
                   name="rawUrl"
@@ -120,7 +121,7 @@ export function ClipperView({ name, error, initial, userId }: Props) {
                   Open submitted clip
                 </a>
                 <div className="campaign-meta">
-                  <span>Current views: {submission.currentViews.toLocaleString("en-US")}</span>
+                  <span>{youtube && submission.normalizedUrl.includes("/shorts/CPdemo") ? "Simulated" : "Current"} views: {submission.currentViews.toLocaleString("en-US")}</span>
                   <span>Verified: {submission.verifiedViews.toLocaleString("en-US")}</span>
                   <span>Earned: {money(submission.earnedAmount)}</span>
                 </div>

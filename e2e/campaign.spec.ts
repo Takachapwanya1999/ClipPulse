@@ -144,7 +144,7 @@ test("private campaign from onboarding through recorded payment", async ({ page,
   await expect(page.getByText("Pause", { exact: true })).toBeVisible();
   for (const suffix of ["", "?feature=share"]) {
     await clipper.selectOption("#campaignId", { index: 1 });
-    await clipper.fill("#rawUrl", "https://youtube.com/shorts/abcdefghijk" + suffix);
+    await clipper.fill("#rawUrl", "https://instagram.com/reel/abcdefghijk" + suffix);
     await clipper.getByText("Submit clip", { exact: true }).click();
     await expect(clipper.getByText(suffix ? /already been submitted/ : "PENDING", { exact: true })).toBeVisible();
   }
@@ -178,6 +178,42 @@ test("private campaign from onboarding through recorded payment", async ({ page,
   await returnToDashboard(clipper, blocked);
   await expect(clipper.getByText("PAID", { exact: true })).toBeVisible({ timeout: 2000 });
   await expect(clipper.getByText("Earned: $5.00")).toHaveCount(1);
+  await page.fill("#title", "Shorts simulation");
+  await page.fill("#podcastName", "Test");
+  await page.fill("#episodeOrDriveUrl", "https://example.test/test");
+  await page.fill("#cpmRate", "2.50");
+  await page.fill("#totalBudget", "5");
+  await page.getByText("Create draft campaign").click();
+  const demo = page.locator("article").filter({ hasText: "Shorts simulation" });
+  const code = await demo.locator("strong").first().innerText();
+  await demo.getByText("Activate", { exact: true }).click();
+  await expect(demo.getByText("Pause", { exact: true })).toBeVisible();
+  await clipper.fill("#inviteCode", code);
+  await clipper.getByText("Join campaign").click();
+  await clipper.selectOption("#campaignId", { index: 1 });
+  await clipper.fill("#rawUrl", "https://youtube.com/shorts/CPdemo01000");
+  await clipper.getByText("Submit clip", { exact: true }).click();
+  await expect(demo.getByText(/1,000 test views/)).toBeVisible({ timeout: 15000 });
+  await expect(demo.locator('input[name="verifiedViews"]')).toHaveCount(0);
+  await expect(demo.getByText("Remaining $5.00")).toBeVisible();
+  await setHidden(page, true);
+  const approveDemo = demo.getByText("Approve simulated earnings");
+  await approveDemo.evaluate(button => {
+    const input = document.createElement("input");
+    input.name = "verifiedViews";
+    input.value = "1900";
+    button.closest("form")!.append(input);
+  });
+  const demoReviewer = await page.context().newPage();
+  await demoReviewer.goto("/creator");
+  await expect(demoReviewer.getByText("Approve simulated earnings")).toBeVisible();
+  await setHidden(demoReviewer, true);
+  await expect(demo.locator('input[name="verifiedViews"]')).toHaveValue("1900");
+  await race([page, demoReviewer], "Approve simulated earnings");
+  await demoReviewer.close();
+  await page.reload();
+  await expect(demo.getByText("Remaining $2.50")).toBeVisible();
+  await expect(clipper.getByText("Earned: $2.50")).toBeVisible({ timeout: 15000 });
   await clipper.getByText("Sign out").click();
   await expect(clipper).toHaveURL(/sign-in/);
   expect((await clipper.request.get("/api/dashboard/events")).status()).toBe(401);
@@ -189,6 +225,7 @@ test("private campaign from onboarding through recorded payment", async ({ page,
     expect((await db.query(`SELECT "viewCount" FROM "ViewSnapshot" v JOIN "Submission" s
       ON s.id = v."submissionId" WHERE s."platformVideoId" = 'abcdefghijk' ORDER BY 1`)).rows)
       .toEqual([{ viewCount: 1000 }, { viewCount: 2000 }]);
+    expect((await db.query(`SELECT "viewCount" FROM "ViewSnapshot" v JOIN "Submission" s ON s.id = v."submissionId" WHERE s."platformVideoId" = 'CPdemo01000'`)).rows).toEqual([{ viewCount: 1000 }]);
     expect((await db.query(`SELECT 1 FROM "Session" s JOIN "User" u ON u.id = s."userId"
       WHERE u.email IN ('creator@example.test','clipper@example.test')`)).rowCount).toBe(1);
     expect((await db.query('SELECT * FROM "Account" WHERE access_token IS NOT NULL OR id_token IS NOT NULL')).rowCount).toBe(0);
@@ -201,13 +238,14 @@ test("private campaign from onboarding through recorded payment", async ({ page,
 // Exercise ordinary UI actions in multiple tabs. Hold the first POST in each
 // tab until every participant has submitted, then release the batch together.
 async function race(tabs: Page[], label: string, distinct = false, buttonIndex = 0) {
+  const creatorRoute = (url: URL) => url.pathname === "/creator";
   let release!: () => void;
   const gate = new Promise<void>(resolve => { release = resolve; });
   let waiting = 0;
   const timer = setTimeout(release, 8000);
   try {
     await Promise.all(tabs.map(async (tab, index) => {
-      await tab.route("**/creator", async route => {
+      await tab.route(creatorRoute, async route => {
         if (route.request().method() === "POST" && ++waiting === tabs.length) release();
         if (route.request().method() === "POST") await gate;
         await route.continue();
@@ -219,7 +257,7 @@ async function race(tabs: Page[], label: string, distinct = false, buttonIndex =
     expect(waiting).toBe(tabs.length);
   } finally {
     clearTimeout(timer);
-    await Promise.all(tabs.map(tab => tab.unroute("**/creator")));
+    await Promise.all(tabs.map(tab => tab.unroute(creatorRoute)));
   }
 }
 
@@ -276,7 +314,7 @@ test("isolation, competing approvals, stale and simultaneous payouts, dashboard 
       expect(new URL(res.url()).pathname).toBe("/sign-in");
       expect(res.headers()["content-security-policy"]).toContain("frame-ancestors 'none'");
       expect(res.headers()["x-content-type-options"]).toBe("nosniff");
-      expect(res.headers()["referrer-policy"]).toBe("no-referrer");
+      expect(res.headers()["referrer-policy"]).toBe("same-origin");
     }
     for (const [tab, identity] of [[page, "owner"], [worker, "worker"], [other, "other"]] as const) {
       const role = tab === worker ? "clipper" : "creator";

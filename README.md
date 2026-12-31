@@ -2,6 +2,17 @@
 
 ClipPulse tracks private clipping campaigns, published submissions, manual view-verification snapshots, and CPM earnings.
 
+### YouTube simulation on staging
+
+Use only the protected `clippulse-staging` preview, its synthetic accounts, and its dedicated Neon database. The production site keeps manual reviews. Leave `YOUTUBE_API_KEY` unset for simulation.
+
+1. Create and activate a $5 campaign at $2.50 CPM. Join it as the test Clipper in a separate browser session.
+2. Submit `https://youtube.com/shorts/CPdemo01000`. The reserved prefix plus five digits encodes a synthetic count. Use another five-digit count if that URL already exists. These links do not point to test videos provided by YouTube.
+3. Check the Creator estimate of $2.50 for 1,000 test views. Approval uses the stored video ID and the locked campaign rate, ignoring any browser-supplied count. The Clipper receives a simulated $2.50 balance and the campaign retains $2.50. No money moves.
+4. Try `CPdemo02000` in the same campaign. Approval should fail because $5 exceeds the remaining $2.50.
+
+Ordinary YouTube links never fall back to invented counts. The optional server-side API reader displays a public count on creator review and on retry. It does not establish ownership, validate Shorts format, detect fraudulent traffic, or feed the ledger. Review [YouTube's developer policies](https://developers.google.com/youtube/terms/developer-policies) before any use of live data. Keep demo credentials and simulated approvals out of production.
+
 ## Private beta access
 
 New Google accounts need an invitation. An empty or missing `BETA_INVITED_EMAILS` blocks all new registrations. Already linked Google accounts keep access. Campaign codes only grant campaign membership after sign-in.
