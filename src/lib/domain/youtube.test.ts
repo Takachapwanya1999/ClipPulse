@@ -1,7 +1,8 @@
+import { assertDatabaseIsolation, isolatedPreview, localFixture } from "../isolation";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { simulatedViews } from "./youtube-demo";
-import { publicViewCount, youtubeStaging } from "./youtube";
+import { publicViewCount } from "./youtube";
 import { calculateEarningsCents } from "./cpm";
 
 const id = "abcdeFG_123";
@@ -45,14 +46,50 @@ test("simulation is explicit and never calls Google", async () => {
   assert.equal(calculateEarningsCents(simulatedViews("CPdemo01234")!, "2.50"), 309);
 });
 
-test("production cannot enable the staging flow", () => {
-  const env = process.env;
-  try {
-    process.env = { ...env, VERCEL_ENV: "production", VERCEL: "1", NEON_PROJECT_ID: "autumn-frog-23465979" };
-    assert.equal(youtubeStaging(), false);
-    process.env.VERCEL_ENV = "preview";
-    assert.equal(youtubeStaging(), true);
-    process.env.NEON_PROJECT_ID = "other";
-    assert.equal(youtubeStaging(), false);
-  } finally { process.env = env; }
+const direct = "ep-test-123.eu-central-1.aws.neon.tech";
+const pooled = direct.replace(".", "-pooler.");
+const preview = {
+  VERCEL: "1", VERCEL_ENV: "preview", VERCEL_PROJECT_ID: "prj_ATI1VwSM69nRP96JPvScWZuRXGzb",
+  NEON_PROJECT_ID: "autumn-frog-23465979", CLIPPULSE_STAGING_HOST: direct,
+  PGHOST: pooled, PGHOST_UNPOOLED: direct,
+  DATABASE_URL: "postgresql://user:pass@" + pooled + "/neondb?sslmode=require&channel_binding=require",
+  DATABASE_URL_UNPOOLED: "postgres://user:pass@" + direct + "/neondb?sslmode=verify-full",
+};
+
+test("preview requires independent staging identity and both database endpoints", () => {
+  assertDatabaseIsolation(preview);
+  assert.equal(isolatedPreview(preview), true);
+  for (const key of Object.keys(preview)) {
+    const env = { ...preview, [key]: undefined };
+    assert.equal(isolatedPreview(env), false);
+    assert.throws(() => assertDatabaseIsolation(env), /isolation/);
+  }
+  for (const change of [{ VERCEL_ENV: "production" }, { NEON_PROJECT_ID: "other" },
+    { VERCEL_PROJECT_ID: "production" }, { PGHOST: direct }, { CLIPPULSE_STAGING_HOST: pooled },
+    { DATABASE_URL_UNPOOLED: preview.DATABASE_URL_UNPOOLED.replace(direct, "other.neon.tech") }]) {
+    assert.throws(() => assertDatabaseIsolation({ ...preview, ...change }), /isolation/);
+  }
+});
+
+test("preview rejects misleading hosts and pg connection overrides without leaking URLs", () => {
+  const url = preview.DATABASE_URL;
+  for (const DATABASE_URL of ["bad", url.replace(pooled, pooled + ".example.com"),
+    url.replace(pooled, "production.neon.tech"), url.replace(pooled, pooled + "@example.org"),
+    url.replace("postgresql", "http"), url.replace("neondb", "other"), url.replace("require", "disable"),
+    url + "&host=other", url + "&%68ost=other", url + "&options=endpoint%3Dother",
+    url + "&sslmode=disable", url + "&port=6543", url + "#fragment"]) {
+    assert.throws(() => assertDatabaseIsolation({ ...preview, DATABASE_URL }),
+      { message: "Staging database isolation check failed." });
+  }
+});
+
+test("local fixture identity cannot authorize a remote database or hosted simulation", () => {
+  const fixture = { AUTH_GOOGLE_ID: "clippulse-test", AUTH_URL: "http://localhost:3219",
+    DATABASE_URL: "postgresql://postgres:" + "a".repeat(64) + "@127.0.0.1:55437/postgres" };
+  assert.equal(localFixture(fixture), true);
+  for (const change of [{ VERCEL_ENV: "production" }, { VERCEL: "1" },
+    { DATABASE_URL: preview.DATABASE_URL }, { DATABASE_URL_UNPOOLED: preview.DATABASE_URL_UNPOOLED },
+    { DATABASE_URL: fixture.DATABASE_URL + "?host=other" }]) {
+    assert.throws(() => assertDatabaseIsolation({ ...fixture, ...change }), /isolation/);
+  }
 });

@@ -1,5 +1,7 @@
 "use client";
 
+import { isDemoUrl } from "@/lib/domain/youtube-demo";
+
 import type { ClipperData } from "@/lib/dashboard-data";
 import { useDashboard } from "@/components/dashboard-updates";
 import { deleteSubmission, joinCampaign, submitClip } from "@/app/actions";
@@ -19,7 +21,7 @@ type Props = { youtube: boolean; initial: ClipperData; userId: string; name: str
 
 export function ClipperView({ youtube, name, error, initial, userId }: Props) {
   const { campaigns, submissions } = useDashboard(userId, "CLIPPER", initial);
-  const totalEarnedCents = submissions.reduce(
+  const totalEarnedCents = submissions.filter(s => !isDemoUrl(s.normalizedUrl)).reduce(
     (total, submission) => total + decimalToCents(submission.earnedAmount),
     0,
   );
@@ -121,9 +123,9 @@ export function ClipperView({ youtube, name, error, initial, userId }: Props) {
                   Open submitted clip
                 </a>
                 <div className="campaign-meta">
-                  <span>{youtube && submission.normalizedUrl.includes("/shorts/CPdemo") ? "Simulated" : "Current"} views: {submission.currentViews.toLocaleString("en-US")}</span>
+                  <span>{isDemoUrl(submission.normalizedUrl) ? "Simulated" : "Current"} views: {submission.currentViews.toLocaleString("en-US")}</span>
                   <span>Verified: {submission.verifiedViews.toLocaleString("en-US")}</span>
-                  <span>Earned: {money(submission.earnedAmount)}</span>
+                  <span>{isDemoUrl(submission.normalizedUrl) ? "Simulated" : "Earned"}: {money(submission.earnedAmount)}</span>
                 </div>
                 {submission.lastCheckedAt ? (
                   <p className="fine-print">

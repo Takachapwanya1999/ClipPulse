@@ -1,0 +1,26 @@
+﻿# Manual beta release checks
+
+Keep pricing manual. Clients settle outside ClipPulse. Record a payout only after confirming the external payment. The paid action changes status and sends no funds.
+
+## Before testing a preview
+
+1. Check the deployment SHA and project. Only clippulse-staging Preview may use clippulse-staging-db. The production project's branch preview must stay disconnected.
+2. Independently verify the direct endpoint in Neon project autumn-frog-23465979. Set CLIPPULSE_STAGING_HOST to its bare unpooled hostname in staging Preview only. Never derive the pin from DATABASE_URL. Keep the managed connection variables Sensitive and Preview-only. The guard expects neondb, the paired pooler and direct hosts, TLS, and Vercel system project identity.
+3. Run npm test, build and run npm run test:e2e on the disposable cluster. Deploy the reviewed SHA to the protected staging project. Check /api/health and /sign-in. Do not run migrations, seeds or test scripts against hosted URLs. The runtime guard covers application connections, not standalone database tools.
+4. Verify separate staging OAuth settings, callback and invited QA accounts. Confirm a fresh uninvited user cannot register, a linked account can sign back in, and unrelated creators cannot view or change another campaign. Never use production credentials or customer accounts for the rehearsal.
+5. Confirm a restorable staging recovery point before writing. With QA accounts only, test a $10 campaign at $2.50 CPM. Approve 1,000 then 2,000 cumulative views on a manual clip. Expect $5 earned and $5 left. Race two $4 approvals against that balance. Exactly one succeeds and $1 remains. Retry identical counts and check no extra debit or snapshot. Reject decreased counts and stale payment forms. Race two current payment forms and check one status transition and unchanged budget. Test links must never have a payout action.
+6. Restore into a separate isolated database. Compare campaign balances, submission IDs, views, amounts, statuses and snapshot counts. Record the recovery point, elapsed time and result. Verify production backup retention and restore access separately before release. Never restore over the live database.
+
+## Platform verification feasibility
+
+Treat account ownership and reported counts as separate checks. Match stable media and account IDs. Show the metric name, source and observation time. Missing, private, revoked, throttled or ambiguous results require manual review. Never substitute zero or a demo result. Keep observed counts out of the earnings ledger. Obtain separate consent for platform access and stop refreshes after disconnection.
+
+| Platform | Account access and metric | Limits and rollout |
+| --- | --- | --- |
+| YouTube | [Video lookup](https://developers.google.com/youtube/data/reference/rest/v3/videos/list) can read public statistics with an API key. Match snippet.channelId to an [OAuth-authorized channel](https://developers.google.com/youtube/data/guides/implementation/channels). Shorts [viewCount includes starts and replays](https://developers.google.com/youtube/data/revision_history). | Use submitted IDs and monitor the [shared default daily quota of 10,000 units](https://developers.google.com/youtube/data/determine_quota_cost). Existing lookup is display-only. |
+| TikTok | Obtain [Display API approval and user consent](https://developers.tiktok.com/docs/en/display-api-get-started). [Video query](https://developers.tiktok.com/docs/en/tiktok-api-v2-video-query) with video.list checks ownership and returns view_count. | Up to 20 IDs per authorized user per query. [600 requests per sliding minute](https://developers.tiktok.com/docs/en/tiktok-api-v2-rate-limit) by default for this endpoint. |
+| Instagram | [Instagram Login insights](https://developers.facebook.com/docs/instagram-platform/insights/) require professional accounts, instagram_business_basic and instagram_business_manage_insights. Match owned Reel media and request views where supported. | Advanced Access for external accounts. Personal accounts stay manual. Monitor [business use case limits](https://developers.facebook.com/docs/graph-api/overview/rate-limiting/). |
+| Facebook | [Page video insights](https://developers.facebook.com/docs/graph-api/reference/video/video_insights/) need read_insights and a Page token from a person with ANALYZE access. For Reels distinguish blue_reels_play_count from fb_reels_total_plays including replays. | Start with managed Pages only. Confirm app review and [token-dependent limits](https://developers.facebook.com/docs/graph-api/overview/rate-limiting/). |
+| X | Match post author_id to the consenting OAuth user and expand attached media. [Video view_count differs from post impression_count](https://docs.x.com/x-api/fundamentals/metrics). Check media reuse before attributing plays. | [Metered access](https://docs.x.com/x-api/getting-started/pricing). [Single-post lookup](https://docs.x.com/x-api/fundamentals/rate-limits) uses 15-minute windows. Honor remaining and reset headers and set a spend cap. |
+
+Facebook and X also need platform-specific link parsing and deduplication before accepting submissions. No provider approval or live metric access is assumed.

@@ -1,11 +1,9 @@
 import { simulatedViews } from "./youtube-demo";
 import { z } from "zod";
+import { isolatedPreview, localFixture } from "../isolation";
 
 export function youtubeStaging() {
-  return (process.env.VERCEL_ENV === "preview" &&
-    process.env.NEON_PROJECT_ID === "autumn-frog-23465979") ||
-    (!process.env.VERCEL && process.env.AUTH_GOOGLE_ID === "clippulse-test" &&
-      process.env.AUTH_URL === "http://localhost:3219");
+  return isolatedPreview(process.env) || localFixture(process.env);
 }
 
 const responseSchema = z.object({

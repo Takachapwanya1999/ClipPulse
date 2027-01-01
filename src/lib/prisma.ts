@@ -3,6 +3,9 @@ import { Pool } from "pg";
 import { databaseUrl as normalizeUrl } from "./database-url.mjs";
 import { PrismaClient } from "@/generated/prisma/client";
 
+import { assertDatabaseIsolation } from "./isolation";
+
+assertDatabaseIsolation(process.env);
 const databaseUrl = normalizeUrl(process.env.DATABASE_URL);
 if (!databaseUrl) {
   throw new Error("DATABASE_URL must be configured before using the database.");

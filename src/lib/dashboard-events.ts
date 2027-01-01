@@ -1,4 +1,5 @@
 import { Client } from "pg";
+import { assertDatabaseIsolation } from "./isolation";
 import { databaseUrl } from "./database-url.mjs";
 
 type Subscriber = { userId: string; refresh: () => void; close: () => void };
@@ -39,6 +40,7 @@ async function listen(client: Client) {
 }
 
 export function subscribe(subscriber: Subscriber) {
+  assertDatabaseIsolation(process.env);
   subscribers.add(subscriber);
   if (!listener) {
     listener = new Client({

@@ -213,7 +213,8 @@ test("private campaign from onboarding through recorded payment", async ({ page,
   await demoReviewer.close();
   await page.reload();
   await expect(demo.getByText("Remaining $2.50")).toBeVisible();
-  await expect(clipper.getByText("Earned: $2.50")).toBeVisible({ timeout: 15000 });
+  await expect(clipper.getByText("Simulated: $2.50")).toBeVisible({ timeout: 15000 });
+  await expect(demo.getByText("Mark as paid (external)")).toHaveCount(0);
   await clipper.getByText("Sign out").click();
   await expect(clipper).toHaveURL(/sign-in/);
   expect((await clipper.request.get("/api/dashboard/events")).status()).toBe(401);

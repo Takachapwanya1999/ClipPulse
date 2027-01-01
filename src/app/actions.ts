@@ -228,7 +228,8 @@ export async function submitClip(formData: FormData): Promise<void> {
           fail("/clipper", "This link has already been submitted.");
         }
       }
-      const demo = youtubeStaging() && platform === "YOUTUBE_SHORTS" ? simulatedViews(platformVideoId) : null;
+      const demo = platform === "YOUTUBE_SHORTS" ? simulatedViews(platformVideoId) : null;
+      if (demo !== null && !youtubeStaging()) fail("/clipper", "Test links are reserved for staging.");
       await tx.submission.create({
         data: { campaignId: campaignId.data, clipperId, platform, rawUrl: rawUrl.data, normalizedUrl, platformVideoId,
           currentViews: demo ?? 0 },
@@ -336,6 +337,10 @@ export async function recordVerifiedViews(formData: FormData): Promise<void> {
         fail("/creator", "This submission is no longer available for review.");
       }
       let count = views.data;
+      if (submission.platform === "YOUTUBE_SHORTS" && !youtubeStaging() &&
+          simulatedViews(submission.platformVideoId) !== null) {
+        fail("/creator", "Test clips cannot be approved here.");
+      }
       if (youtubeStaging() && submission.platform === "YOUTUBE_SHORTS") {
         const demo = simulatedViews(submission.platformVideoId);
         if (demo === null) fail("/creator", "Live YouTube counts are for display only.");
@@ -429,7 +434,15 @@ export async function markSubmissionPaid(formData: FormData): Promise<void> {
     .pipe(z.number().max(2_147_483_647)).safeParse(formData.get("expectedViews"));
   const amount = z.string().regex(/^\d{1,10}\.\d{2}$/).safeParse(formData.get("expectedAmount"));
   if (!views.success || !amount.success) fail("/creator", "Check the latest earnings before recording payment.");
+  const clip = await prisma.submission.findFirst({
+    where: { id: submissionId.data, campaign: { creatorId } },
+    select: { platform: true, platformVideoId: true },
+  });
+  if (!clip || (clip.platform === "YOUTUBE_SHORTS" && simulatedViews(clip.platformVideoId) !== null)) {
+    fail("/creator", "This submission is unavailable for payment.");
+  }
   const expected = {
+    ...clip,
     id: submissionId.data,
     campaign: { creatorId },
     verifiedViews: views.data,

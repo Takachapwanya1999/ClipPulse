@@ -1,5 +1,7 @@
 "use client";
 
+import { isDemoUrl } from "@/lib/domain/youtube-demo";
+
 import type { CreatorCampaign } from "@/lib/dashboard-data";
 import { useDashboard } from "@/components/dashboard-updates";
 import {
@@ -196,7 +198,7 @@ export function CreatorView({ youtube, name, error, initial, userId }: Props) {
                           <p className="submission-meta">
                             <span>{submission.platform.replace(/_/g, " ")}</span>
                             <span>{submission.verifiedViews.toLocaleString("en-US")} verified views</span>
-                            <span>{money(submission.earnedAmount)} earned</span>
+                            <span>{money(submission.earnedAmount)} {isDemoUrl(submission.normalizedUrl) ? "simulated" : "earned"}</span>
                           </p>
                           <a className="fine-print" href={submission.normalizedUrl} target="_blank" rel="noreferrer">
                             Open submitted clip
@@ -228,7 +230,7 @@ export function CreatorView({ youtube, name, error, initial, userId }: Props) {
                               <button className="button button-danger" type="submit" form="reject-clip"
                                 name="submissionId" value={submission.id}>Reject</button>
                             ) : null}
-                            {submission.status === "APPROVED" ? (
+                            {submission.status === "APPROVED" && !isDemoUrl(submission.normalizedUrl) ? (
                               <form action={markSubmissionPaid}>
                                 <input type="hidden" name="submissionId" value={submission.id} />
                                 <input type="hidden" name="expectedViews" value={submission.verifiedViews} />
